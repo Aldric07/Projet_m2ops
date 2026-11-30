@@ -50,6 +50,15 @@ bin/orchestrer
 
 Démarre **Airflow** dans un conteneur dédié : le DAG `collecte_flux` lance `gazette init` puis `gazette collecter` **toutes les 30 minutes**, sans que personne n'appuie. Interface : **http://localhost:8081** (seulement depuis la machine). Un passage passe au **rouge** quand une source est mise en sommeil. Lancer un passage tout de suite : `docker compose exec airflow airflow dags trigger collecte_flux`. Choix, réglages et procédures : [docs/orchestration.md](docs/orchestration.md).
 
+## Nettoyage et qualité (TD 4)
+
+À chaque passage, après la collecte :
+
+- **`gazette nettoyer`** normalise les nouveaux items bruts, applique les **14 règles d'exclusion** de [src/gazette/regles.toml](src/gazette/regles.toml) (publi-reportages, programmes télé, jeux, titres cassés, articles de plus de 24 h, doublons exacts et approximatifs…), range chaque item dans **`articles_propres`** ou **`rejets`** (avec la règle), publie les métriques et réécrit le **rapport du jour** `rapports/qualite-YYYY-MM-DD.md` ;
+- **`gazette controler`** vérifie des faits sur les données réelles (aucune date future, aucun titre vide, aucune source rejetée à plus de 80 %, collecte récente…) et **alerte par mail** quand l'un devient faux.
+
+Règles, contrôles et ajustements : [docs/qualite.md](docs/qualite.md). Pour l'alerte, copier `.env.example` en `.env` et le remplir (destinataires, compte d'envoi) ; `.env` n'est jamais commité.
+
 ## Base de données
 
 PostgreSQL, base `gazette`. Le schéma est décrit par des **migrations versionnées** dans [src/gazette/migrations/](src/gazette/migrations), et la table `sources` est remplie depuis [sources.csv](sources.csv).
@@ -72,6 +81,8 @@ La commande `gazette` (installée avec le paquet, et point d'entrée de l'image 
 | `gazette collecter [--source NOM]` | Collecte les sources actives (ou seulement `NOM`, option répétable) ; code de sortie 1 si une source vient d'être mise en sommeil |
 | `gazette sources etat` | Tableau de l'état de chaque source |
 | `gazette sources reactiver NOM` | Réveille une source mise en sommeil |
+| `gazette nettoyer` | Items bruts → `articles_propres` / `rejets`, métriques, rapport du jour |
+| `gazette controler` | Contrôles de qualité, métriques, alerte ; code de sortie 1 si un fait est faux |
 
 L'adresse de la base vient de la variable `DATABASE_URL`, le dossier des items de `ARTICLES_BRUTS`. Le détail des tables et des items est dans [docs/donnees.md](docs/donnees.md).
 

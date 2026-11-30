@@ -51,7 +51,7 @@ def url_bdd() -> str:
 def conn(url_bdd):
     """Une connexion à la base de test, tables vidées avant chaque test."""
     with db.connecter(url_bdd) as c:
-        c.execute("TRUNCATE collectes, sources")
+        c.execute("TRUNCATE collectes, articles_propres, rejets, controles, metriques, sources")
         yield c
 
 
@@ -67,6 +67,7 @@ class FauxServeur:
     def __init__(self) -> None:
         self.routes: dict[str, Callable[[dict], tuple[int, dict, bytes]]] = {}
         self.requetes: list[tuple[str, dict]] = []
+        self.envois: list[tuple[str, bytes]] = []  # corps des POST reçus (alertes)
         serveur = self
 
         class Gestionnaire(BaseHTTPRequestHandler):
@@ -80,6 +81,12 @@ class FauxServeur:
                 self.send_header("Content-Length", str(len(corps)))
                 self.end_headers()
                 self.wfile.write(corps)
+
+            def do_POST(self):  # noqa: N802 — le webhook d'alerte : on garde le corps reçu
+                longueur = int(self.headers.get("Content-Length", 0))
+                serveur.envois.append((self.path, self.rfile.read(longueur)))
+                self.send_response(204)
+                self.end_headers()
 
             def log_message(self, *args):  # pas de bruit dans la sortie des tests
                 pass

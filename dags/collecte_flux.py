@@ -1,14 +1,21 @@
 """DAG « collecte_flux » : la collecte de La gazette, toutes les 30 minutes, toute seule.
 
-Deux tâches, à la suite :
+Quatre tâches, à la suite :
 1. preparer_base : `gazette init` — migrations et synchronisation de sources.csv (idempotent :
    une source ajoutée au CSV est prise en compte au passage suivant) ;
 2. collecter : `gazette collecter` — les sources actives, une à une, avec reprise sur erreur
    passagère. Si une source vient d'être mise en sommeil, la commande sort avec le code 1 :
-   la tâche échoue et passe au rouge dans Airflow, pour que quelqu'un le voie.
+   la tâche échoue et passe au rouge dans Airflow, pour que quelqu'un le voie ;
+3. nettoyer : `gazette nettoyer` — normalisation, règles d'exclusion, articles_propres /
+   rejets, métriques et rapport de qualité du jour (rapports/qualite-YYYY-MM-DD.md) ;
+4. controler : `gazette controler` — faits vérifiés sur les données ; si l'un devient faux,
+   alerte par mail (et webhook) ; la tâche reste rouge tant qu'un fait est faux.
+nettoyer et controler tournent même si la collecte a échoué (trigger_rule « all_done ») :
+les items déjà collectés sont traités, et les contrôles disent ce qui ne va pas.
 
 Configuration par variables d'environnement (cf. docker-compose.yml) : DATABASE_URL,
-ARTICLES_BRUTS, GAZETTE_SOURCES_CSV. Détails et justification : docs/orchestration.md.
+ARTICLES_BRUTS, GAZETTE_SOURCES_CSV, RAPPORTS, ALERTE_*.
+Détails et justification : docs/orchestration.md.
 """
 
 from __future__ import annotations
@@ -59,7 +66,15 @@ def collecte_flux():
     def collecter() -> None:
         _gazette("collecter")
 
-    preparer_base() >> collecter()
+    @task(trigger_rule="all_done")
+    def nettoyer() -> None:
+        _gazette("nettoyer")
+
+    @task(trigger_rule="all_done")
+    def controler() -> None:
+        _gazette("controler")
+
+    preparer_base() >> collecter() >> nettoyer() >> controler()
 
 
 collecte_flux()

@@ -61,3 +61,13 @@ def test_etat_affiche_le_sommeil(conn, url_bdd, ajouter_source, tmp_path, capsys
 
 def db_maintenant(conn):
     return conn.execute("SELECT now() AS t").fetchone()["t"]
+
+
+def test_dates_affichees_en_heure_de_paris():
+    from datetime import UTC, datetime
+
+    from gazette.cli import _date
+
+    assert _date(datetime(2026, 11, 30, 15, 14, tzinfo=UTC)) == "2026-11-30 16:14"  # hiver : +1 h
+    assert _date(datetime(2026, 7, 14, 10, 0, tzinfo=UTC)) == "2026-07-14 12:00"  # été : +2 h
+    assert _date(None) == "jamais"

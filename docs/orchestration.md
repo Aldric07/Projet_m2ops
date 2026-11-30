@@ -42,13 +42,24 @@ dépendances.
 | `dagrun_timeout` | 20 min | Un passage bloqué n'empêche pas le suivant. |
 | `retries` | `0` | Le collecteur réessaie déjà chaque source (3 tentatives) et le passage suivant arrive 30 min après. Surtout, une relance automatique **effacerait le rouge** d'une mise en sommeil : au 2e essai, la source endormie n'est plus contactée, donc tout serait vert. |
 
-**Deux tâches, à la suite :**
+**Quatre tâches, à la suite** (les deux dernières ajoutées au TD 4) :
 
 1. **`preparer_base`** : `gazette init`, migrations et synchronisation de `sources.csv`. C'est
    idempotent, et `sources.csv` fait foi : une source ajoutée, ou une URL corrigée, est prise en
    compte au passage suivant. Une resynchronisation ne réveille jamais une source en sommeil.
 2. **`collecter`** : `gazette collecter`, les sources actives une à une. Si une source vient d'être
    mise en sommeil, la commande sort avec le code 1 : **la tâche passe au rouge**.
+3. **`nettoyer`** : `gazette nettoyer`, règles d'exclusion, `articles_propres` / `rejets`,
+   métriques et rapport du jour (`rapports/`).
+4. **`controler`** : `gazette controler`, faits vérifiés sur les données, alerte par mail quand
+   l'un devient faux ; la tâche reste rouge tant qu'un fait est faux.
+
+`nettoyer` et `controler` tournent **même si la collecte a échoué** (`trigger_rule="all_done"`) :
+les items déjà collectés sont traités, et les contrôles disent ce qui ne va pas.
+
+**Le DAG est lu dans le dossier du projet** (`AIRFLOW__CORE__DAGS_FOLDER=/opt/gazette/projet/dags`),
+et non dans un montage du seul dossier `dags/` : celui-ci se décrochait dès que Git supprimait et
+recréait `dags/` en changeant de branche (le DAG disparaissait d'Airflow, plus aucun passage).
 
 Un échec isolé (une source qui échoue 1 ou 2 fois) laisse le passage **vert** : il est visible dans
 les journaux et dans `gazette sources etat`, mais ce n'est pas encore une alerte. Seule la mise en
