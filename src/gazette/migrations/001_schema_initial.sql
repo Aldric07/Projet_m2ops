@@ -1,4 +1,4 @@
--- Schéma de la base `gazette` (cf. docs/cadrage.md). Exécuté au premier démarrage de Postgres.
+-- 001 : schéma initial de la base `gazette` (cf. docs/cadrage.md).
 -- Rempli à partir du TD 3 (nettoyage) et du regroupement par thèmes.
 
 CREATE TABLE IF NOT EXISTS articles (
