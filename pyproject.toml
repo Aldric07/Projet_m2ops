@@ -19,7 +19,7 @@ gazette = "gazette.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-gazette = ["migrations/*.sql"]
+gazette = ["migrations/*.sql", "regles.toml"]
 
 [tool.ruff]
 line-length = 100

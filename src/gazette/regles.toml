@@ -1,0 +1,182 @@
+# Règles d'exclusion de La gazette (TD 4).
+#
+# Les règles sont évaluées DANS L'ORDRE de ce fichier : la première qui s'applique donne
+# la raison du rejet (une seule par item), gardée dans la table `rejets`.
+# Chaque règle a un identifiant stable (RNN_nom) pour que le rapport compte par règle.
+#
+# Trois types :
+#   - "code"      : logique dans gazette/regles.py (dates, titre vide, doublons), réglée par
+#                   les paramètres ci-dessous ;
+#   - "motifs"    : expressions régulières (insensibles à la casse) cherchées dans `champs` ;
+#   - "rubriques" : segments du lien ou catégories de l'item.
+#
+# Modifier une règle : changer ce fichier, ajouter un test dans tests/test_regles.py, et noter
+# le changement et sa raison dans docs/qualite.md.
+
+[parametres]
+titre_longueur_min = 15          # caractères, après nettoyage
+marqueurs_gabarit = ["$", "{{", "}}", "TitleNoTags"]
+tolerance_futur_minutes = 60     # horloges des éditeurs pas toujours à l'heure
+fraicheur_heures = 24            # la gazette ne parle que des dernières 24 h
+# Doublon approximatif : 70 % de mots en commun. Réglé le 30/11 sur les 664 items réels :
+# à 0,8, « même titre à deux mots près » (2 mots remplacés sur 12 → 0,71) passait ; à 0,7,
+# +3 vrais doublons, et un cas limite (deux bulletins météo Var / Alpes-Maritimes de Nice-Matin).
+seuil_jaccard = 0.7
+mots_min_doublon_proche = 5      # en dessous, deux titres courts se ressemblent trop facilement
+fenetre_doublon_heures = 48      # on compare aux articles gardés des dernières 48 h
+
+# Contrôles de qualité, vérifiés sur les vraies données après chaque passage
+# (gazette controler). Un fait faux déclenche une alerte et fait échouer la tâche Airflow.
+[controles]
+taux_rejet_source_max = 0.8      # au-delà, une source est presque entièrement rejetée
+entres_min_pour_taux = 5         # en dessous, le taux d'une source n'est pas significatif
+fenetre_heures = 24              # fenêtre des faits calculés sur les derniers passages
+collecte_retard_max_minutes = 90 # plus de 90 min sans collecte réussie : le pipeline est arrêté
+articles_recents_min = 1         # au moins un article propre publié dans les dernières 24 h
+
+[[regle]]
+id = "R01_titre_vide"
+type = "code"
+description = "Titre vide, trop court, ou reste d'un gabarit non rempli"
+raison = "Sans titre lisible, l'article ne peut ni être regroupé ni affiché"
+exemple = "Vidéo. $content.TitleNoTags (Le Progrès, DNA)"
+
+[[regle]]
+id = "R02_date_future"
+type = "code"
+description = "Date de publication postérieure à la collecte (au-delà de la tolérance)"
+raison = "Une date dans le futur est une erreur de l'éditeur ; elle fausserait la fraîcheur"
+exemple = "publie_le = demain, recupere_le = aujourd'hui"
+
+[[regle]]
+id = "R03_sans_date"
+type = "code"
+description = "Aucune date de publication"
+raison = "Impossible de vérifier la règle des moins de 24 h"
+exemple = "Item d'un flux sans pubDate ni updated"
+
+[[regle]]
+id = "R04_trop_vieux"
+type = "code"
+description = "Publié plus de 24 h avant la collecte"
+raison = "La gazette résume l'actualité du jour ; certains flux gardent des articles de plusieurs mois"
+exemple = "La Dépêche lance son espace jeux (publié le 16/10/2025, collecté le 30/11/2026)"
+
+[[regle]]
+id = "R05_rubrique_exclue"
+type = "rubriques"
+description = "Rubrique hors actualité : guides d'achat, fiches, people, magazines pratiques"
+raison = "Contenus de service ou de conseil, sans lien avec l'actualité du jour"
+exemple = "Nice-Matin, rubrique guide-conso : « RMC Sport casse son prix à -50 % »"
+rubriques = [
+  "guide-conso", "bons-plans", "bon-plan", "shopping", "partenaires", "publi-redactionnel",
+  "definitions", "celebrites", "horoscope", "programme-tv", "jeux",
+  "magazine-immobilier", "magazine-automobile",
+]
+
+[[regle]]
+id = "R06_publi"
+type = "motifs"
+description = "Publi-reportage ou contenu partenaire"
+raison = "Contenu payé par un annonceur, pas un article de la rédaction"
+exemple = "« Publi-reportage : … », « Contenu proposé en partenariat avec … »"
+champs = ["titre", "resume"]
+motifs = [
+  'publi[- ]?(reportage|r[ée]dactionnel)',
+  'contenu (sponsoris[ée]|partenaire|propos[ée] par)',
+  'en partenariat avec',
+  '\bsponsoris[ée]e?s?\b',
+]
+
+[[regle]]
+id = "R07_autopromo"
+type = "motifs"
+description = "Autopromotion du journal (abonnement, contenu réservé, newsletter)"
+raison = "Le journal parle de lui-même, pas de l'actualité"
+exemple = "L'Humanité : « Découvrez l'intégrale (réservée à nos abonnés) de Ça Ira ! »"
+champs = ["titre", "resume"]
+motifs = [
+  'r[ée]serv[ée]e?s? (à|aux) (nos )?abonn[ée]s',
+  "d[ée]couvrez l.int[ée]grale",
+  'abonnez-vous',
+  'notre (nouvelle )?newsletter',
+]
+
+[[regle]]
+id = "R08_commercial"
+type = "motifs"
+description = "Promotion commerciale (réduction, code promo, bon plan)"
+raison = "Publicité déguisée en article"
+exemple = "Nice-Matin : « RMC Sport casse son prix à -50 % jusqu'à ce soir »"
+champs = ["titre", "resume"]
+motifs = [
+  '-\s?\d{1,2}\s?%',
+  'code promo',
+  '\bbons? plans?\b',
+  'casse (son|ses|le|les) prix',
+  'black friday',
+  'prix cass[ée]s?',
+]
+
+[[regle]]
+id = "R09_horoscope"
+type = "motifs"
+description = "Horoscope et astrologie"
+raison = "Divertissement, pas de l'information"
+exemple = "« Horoscope du jour : ce que les astres réservent au Bélier »"
+champs = ["titre", "resume"]
+motifs = ['\bhoroscope', '\bastrolog', 'signe astro']
+
+[[regle]]
+id = "R10_programme_tv"
+type = "motifs"
+description = "Programme télé et recommandations de la semaine"
+raison = "Guide de programmes, pas une actualité"
+exemple = "L'Humanité : « … notre programme télé et podcast de la semaine »"
+champs = ["titre"]
+motifs = [
+  'programme t[ée]l[ée]',
+  'ce soir (à|a) la t[ée]l[ée]',
+  'que regarder ce soir',
+  '[àa] voir ce soir',
+]
+
+[[regle]]
+id = "R11_jeux"
+type = "motifs"
+description = "Jeux, concours, mots croisés, sudoku"
+raison = "Divertissement et jeux-concours, pas de l'information"
+exemple = "La Dépêche : « … lance son espace jeux : à vos neurones, prêts, jouez ! »"
+champs = ["titre", "resume"]
+motifs = [
+  'jeux?[- ]concours',
+  '\bconcours\b.{0,40}\bgagner\b',
+  '\b[àa] gagner\b',
+  '\bsudoku\b',
+  'mots? crois[ée]s',
+  'espace jeux',
+  '\bbelote\b',
+]
+
+[[regle]]
+id = "R12_sondage"
+type = "motifs"
+description = "Question posée aux lecteurs (sondage du site)"
+raison = "Un vote en ligne, sans contenu à résumer"
+exemple = "Le Figaro : « Approuvez-vous le projet d'alliance des droites en Espagne ? »"
+champs = ["titre"]
+motifs = ['^(approuvez-vous|[êe]tes-vous (pour|favorable|d.accord)|selon vous)\b']
+
+[[regle]]
+id = "R13_doublon_exact"
+type = "code"
+description = "Même titre normalisé qu'un article déjà gardé"
+raison = "Même dépêche reprise par plusieurs titres : la compter une seule fois"
+exemple = "« Rénovation : les 5 signaux d'alerte… » chez Le Progrès puis Le Dauphiné libéré"
+
+[[regle]]
+id = "R14_doublon_proche"
+type = "code"
+description = "Titre presque identique à un article déjà gardé (Jaccard sur les mots ≥ 0,7)"
+raison = "Même article à deux mots près (reprise d'agence retouchée, titre mis à jour)"
+exemple = "« Rima Hassan condamnée à six mois… » chez La Dépêche, Le Figaro, Le Monde"

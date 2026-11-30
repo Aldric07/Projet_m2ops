@@ -8,14 +8,15 @@ titre, extrait, lien, date, rubrique. Jamais le texte intégral, l'auteur ni les
 from __future__ import annotations
 
 import hashlib
-import html
-import re
 from datetime import UTC, datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import feedparser
 
-RESUME_MAX = 300
+# Réexportés pour compatibilité : la normalisation vit désormais dans gazette.normalisation.
+from gazette.normalisation import RESUME_MAX, nettoyer_texte  # noqa: F401
+from gazette.normalisation import borner as tronquer
+
 PAYLOAD_RESUME_MAX = 2000
 
 # Champs du flux recopiés tels quels dans `payload` (liste blanche). Tout le reste est écarté,
@@ -26,26 +27,9 @@ _CHAMPS_PAYLOAD = ("title", "link", "id", "published", "updated", "summary")
 # Paramètres de suivi retirés des liens : sans eux, un même article garde toujours le même lien.
 _PARAMS_SUIVI = ("utm_", "at_", "xtor", "fbclid", "gclid")
 
-_BALISE = re.compile(r"<[^>]+>")
-_ESPACES = re.compile(r"\s+")
-
 
 class FluxIllisible(Exception):
     """Le contenu reçu n'est pas un flux RSS/Atom exploitable (page HTML d'erreur, anti-robots…)."""
-
-
-def nettoyer_texte(brut: str) -> str:
-    """Retire les balises HTML, décode les entités (&nbsp;, &amp;…) et normalise les espaces."""
-    texte = html.unescape(_BALISE.sub(" ", brut or ""))
-    return _ESPACES.sub(" ", texte).strip()
-
-
-def tronquer(texte: str, limite: int = RESUME_MAX) -> str:
-    """Coupe le texte à `limite` caractères au plus, sur une fin de mot, avec « … »."""
-    if len(texte) <= limite:
-        return texte
-    coupe = texte[: limite - 1].rsplit(" ", 1)[0]
-    return coupe.rstrip(" ,;:.") + "…"
 
 
 def normaliser_lien(lien: str) -> str:
