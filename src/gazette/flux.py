@@ -111,7 +111,9 @@ def lire_flux(contenu: bytes, source: str, recupere_le: datetime) -> list[dict]:
     Lève FluxIllisible si le contenu n'est pas un flux RSS/Atom.
     """
     flux = feedparser.parse(contenu)
-    if not flux.entries and (flux.bozo or not flux.version):
+    # `version` (rss20, atom10…) est absent quand le contenu est vide : on le lit avec .get().
+    format_flux = flux.get("version") or ""
+    if not flux.entries and (flux.bozo or not format_flux):
         raise FluxIllisible(f"{source} : {flux.get('bozo_exception') or 'aucun item'}")
 
     items = []
@@ -134,7 +136,7 @@ def lire_flux(contenu: bytes, source: str, recupere_le: datetime) -> list[dict]:
                 "publie_le": _date_utc(entree),
                 "recupere_le": recupere_le.isoformat(),
                 "rubrique": categories[0] if categories else None,
-                "payload": _payload(entree, flux.version or "inconnu"),
+                "payload": _payload(entree, format_flux or "inconnu"),
             }
         )
     return items
