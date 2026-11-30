@@ -13,7 +13,7 @@ git clone https://github.com/Aldric07/Projet_m2ops.git la-gazette && cd la-gazet
 bin/dev
 ```
 
-`bin/dev` démarre Postgres, prépare la base (migrations + sources, voir plus bas), construit l'image puis collecte une source (La Croix par défaut). Il affiche le nombre d'items et le fichier JSON écrit. Pour une autre source de [sources.csv](sources.csv) :
+`bin/dev` démarre Postgres, prépare la base (migrations + sources, voir plus bas), construit l'image puis collecte une source (La Croix par défaut). Il affiche le nombre d'items reçus, écrits et ignorés (déjà présents), et les écrit dans `articles_bruts/<source>/`. Pour une autre source de [sources.csv](sources.csv) :
 
 ```bash
 bin/dev --source "Sud Ouest"
@@ -70,7 +70,8 @@ docker rm -f pg-essai
 
 | Chemin | Contenu |
 |---|---|
-| `src/gazette/` | Code : `collect.py` lit un flux et écrit le brut en JSON ; `db.py` et `cli.py` gèrent la base et la commande `gazette` |
+| `src/gazette/` | Code : `flux.py` lit un flux RSS/Atom, `stockage.py` écrit les items dans `articles_bruts/` sans doublon, `collect.py` collecte une source ; `db.py` et `cli.py` gèrent la base et la commande `gazette` |
+| `articles_bruts/` | Items bruts collectés, un JSON par article (jamais commités, voir [docs/donnees.md](docs/donnees.md)) |
 | `src/gazette/migrations/` | Migrations SQL versionnées (`001_…`, `002_…`), appliquées dans l'ordre |
 | `tests/` | Tests ; `tests/fixtures/` contient des flux enregistrés |
 | `docs/` | Note de cadrage, stratégie CI/CD, pièges des flux, dictionnaire de données |
