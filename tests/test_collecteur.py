@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from gazette import db
 from gazette.collecteur import collecter_tout
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -141,3 +142,99 @@ def test_source_inactive_pas_contactee(conn, serveur, ajouter_source, tmp_path):
 
     assert compteurs["sources"] == 0
     assert serveur.nb_requetes("/rss") == 0
+
+
+# --- Reprise et mise en sommeil (étape 5) ------------------------------------------------
+
+SANS_ATTENTE = {"tentatives": 3, "delai": 0, "dormir": lambda _s: None}
+
+
+def en_panne(_entetes):
+    return 503, {}, b"Service Unavailable"
+
+
+def test_source_en_panne_503_reessayee_puis_mise_en_sommeil(
+    conn, serveur, ajouter_source, tmp_path
+):
+    """Test obligatoire du TD : une source qui renvoie toujours 503."""
+    serveur.routes["/panne"] = en_panne
+    ajouter_source("En panne", f"{serveur.url}/panne")
+
+    for passage in range(1, 4):
+        compteurs = collecter_tout(conn, tmp_path, **SANS_ATTENTE)
+        assert source(conn, "En panne")["echecs_consecutifs"] == passage
+        assert serveur.nb_requetes("/panne") == 3 * passage  # 3 tentatives par passage
+
+    etat = source(conn, "En panne")
+    assert compteurs["mises_en_sommeil"] == ["En panne"]
+    assert compteurs["sommeil"] == 1
+    assert etat["actif"] is False
+    assert etat["en_sommeil_depuis"] is not None
+    assert etat["derniere_erreur"].endswith("HTTP 503")
+
+    # Endormie : le passage suivant ne la contacte plus.
+    collecter_tout(conn, tmp_path, **SANS_ATTENTE)
+    assert serveur.nb_requetes("/panne") == 9
+
+    assert [p["statut"] for p in collectes(conn, "En panne")] == ["echec", "echec", "sommeil"]
+
+
+def test_deux_passages_zero_doublon(conn, serveur, ajouter_source, tmp_path):
+    """Test obligatoire du TD : sans ETag, le flux est relu en entier, mais rien n'est réécrit."""
+    serveur.routes["/rss"] = flux_ok  # ni ETag ni Last-Modified
+    ajouter_source("La Croix", f"{serveur.url}/rss")
+
+    premier = collecter_tout(conn, tmp_path, **SANS_ATTENTE)
+    second = collecter_tout(conn, tmp_path, **SANS_ATTENTE)
+
+    assert (premier["recus"], premier["ecrits"], premier["ignores"]) == (3, 3, 0)
+    assert (second["recus"], second["ecrits"], second["ignores"]) == (3, 0, 3)
+    assert len(list(tmp_path.rglob("*.json"))) == 3
+    assert serveur.nb_requetes("/rss") == 2  # le flux a bien été relu deux fois
+
+
+def test_503_puis_200_la_reprise_reussit(conn, serveur, ajouter_source, tmp_path):
+    reponses = [en_panne, flux_ok]
+    serveur.routes["/instable"] = lambda e: reponses.pop(0)(e)
+    ajouter_source("Instable", f"{serveur.url}/instable")
+
+    compteurs = collecter_tout(conn, tmp_path, **SANS_ATTENTE)
+
+    assert (compteurs["ok"], compteurs["ecrits"]) == (1, 3)
+    assert source(conn, "Instable")["echecs_consecutifs"] == 0
+    assert serveur.nb_requetes("/instable") == 2
+
+
+def test_retry_after_transmis_a_l_attente(conn, serveur, ajouter_source, tmp_path):
+    reponses = [lambda _e: (429, {"Retry-After": "5"}, b""), flux_ok]
+    serveur.routes["/limite"] = lambda e: reponses.pop(0)(e)
+    ajouter_source("Limitée", f"{serveur.url}/limite")
+    attentes = []
+
+    collecter_tout(conn, tmp_path, tentatives=3, delai=2.0, dormir=attentes.append)
+
+    assert attentes == [5.0]
+
+
+def test_404_une_seule_requete(conn, serveur, ajouter_source, tmp_path):
+    serveur.routes["/disparu"] = lambda _e: (404, {}, b"")
+    ajouter_source("Disparu", f"{serveur.url}/disparu")
+    attentes = []
+
+    collecter_tout(conn, tmp_path, tentatives=3, delai=2.0, dormir=attentes.append)
+
+    assert (serveur.nb_requetes("/disparu"), attentes) == (1, [])
+
+
+def test_source_reveillee_de_nouveau_collectee(conn, serveur, ajouter_source, tmp_path):
+    serveur.routes["/rss"] = en_panne
+    ajouter_source("Dormeuse", f"{serveur.url}/rss")
+    for _ in range(3):
+        collecter_tout(conn, tmp_path, **SANS_ATTENTE)
+    assert source(conn, "Dormeuse")["actif"] is False
+
+    serveur.routes["/rss"] = flux_ok
+    db.reactiver_source(conn, "Dormeuse")
+    compteurs = collecter_tout(conn, tmp_path, **SANS_ATTENTE)
+
+    assert (compteurs["ok"], compteurs["ecrits"]) == (1, 3)

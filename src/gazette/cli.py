@@ -3,8 +3,10 @@
   gazette init                          migrations + synchronisation de sources.csv
   gazette migrate                       applique les migrations en attente
   gazette sources sync                  reporte sources.csv dans la table `sources`
-  gazette sources etat                  état de chaque source (réussite, échecs, erreur)
-  gazette collecter [--source NOM ...]  collecte les sources actives (ou seulement NOM)
+  gazette sources etat                  état de chaque source (réussite, échecs, sommeil, erreur)
+  gazette sources reactiver NOM         réveille une source mise en sommeil
+  gazette collecter [--source NOM ...]  collecte les sources actives (ou seulement NOM) ;
+                                        code de sortie 1 si une source vient d'être mise en sommeil
 
 L'adresse de la base vient de --database-url ou de la variable DATABASE_URL ;
 le dossier des items bruts de --articles-bruts ou de ARTICLES_BRUTS (défaut : articles_bruts).
@@ -49,6 +51,8 @@ def _parametres() -> argparse.ArgumentParser:
     actions = sources.add_subparsers(dest="action", required=True)
     actions.add_parser("sync", help="reporte sources.csv dans la table sources")
     actions.add_parser("etat", help="état de chaque source")
+    reactiver = actions.add_parser("reactiver", help="réveille une source mise en sommeil")
+    reactiver.add_argument("nom", help="nom de la source, tel que dans sources.csv")
     collecter = sous.add_parser("collecter", help="collecte les sources actives")
     collecter.add_argument(
         "--source",
@@ -60,20 +64,29 @@ def _parametres() -> argparse.ArgumentParser:
     return p
 
 
+def _date(valeur) -> str:
+    return valeur.strftime("%Y-%m-%d %H:%M") if valeur else "jamais"
+
+
 def _afficher_etat(lignes: list[dict]) -> None:
+    """Tableau lisible. État : actif, sommeil (3 échecs) ou inactif (collecte = non)."""
     print(
-        f"{'source':<30} {'type':<4} {'actif':<5} {'échecs':>6} {'articles':>8}  dernière réussite"
+        f"{'source':<30} {'type':<4} {'état':<8} {'échecs':>6} {'articles':>8} {'sommeils':>8}"
+        "  dernière réussite"
     )
     for r in lignes:
-        reussite = (
-            r["derniere_reussite"].strftime("%Y-%m-%d %H:%M")
-            if r["derniere_reussite"]
-            else "jamais"
-        )
+        if r["actif"]:
+            etat = "actif"
+        elif r["en_sommeil_depuis"]:
+            etat = "sommeil"
+        else:
+            etat = "inactif"
         print(
-            f"{r['nom']:<30} {r['type']:<4} {'oui' if r['actif'] else 'non':<5} "
-            f"{r['echecs_consecutifs']:>6} {r['articles_ecrits']:>8}  {reussite}"
+            f"{r['nom']:<30} {r['type']:<4} {etat:<8} {r['echecs_consecutifs']:>6} "
+            f"{r['articles_ecrits']:>8} {r['mises_en_sommeil']:>8}  {_date(r['derniere_reussite'])}"
         )
+        if r["en_sommeil_depuis"]:
+            print(f"{'':<30} └ en sommeil depuis {_date(r['en_sommeil_depuis'])}")
         if r["derniere_erreur"]:
             print(f"{'':<30} └ {r['derniere_erreur']}")
 
@@ -96,9 +109,24 @@ def main(argv: list[str] | None = None) -> int:
         elif args.commande == "sources" and args.action == "etat":
             _afficher_etat(db.etat_sources(conn))
 
+        elif args.commande == "sources" and args.action == "reactiver":
+            if not db.reactiver_source(conn, args.nom):
+                print(f"source inconnue : {args.nom}", file=sys.stderr)
+                return 1
+            print(json.dumps({"reactivee": args.nom}, ensure_ascii=False))
+
         elif args.commande == "collecter":
             journal.configurer()
-            collecter_tout(conn, args.articles_bruts, args.sources)
+            compteurs = collecter_tout(conn, args.articles_bruts, args.sources)
+            if compteurs["mises_en_sommeil"]:
+                # Code de sortie 1 : Airflow (ou un script) voit l'échec, quelqu'un regarde.
+                endormies = ", ".join(compteurs["mises_en_sommeil"])
+                print(
+                    f"source(s) mise(s) en sommeil : {endormies}. "
+                    "Après correction : gazette sources reactiver NOM",
+                    file=sys.stderr,
+                )
+                return 1
     return 0
 
 

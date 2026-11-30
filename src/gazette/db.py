@@ -151,19 +151,51 @@ def enregistrer_reussite(
         )
 
 
-def enregistrer_echec(conn: psycopg.Connection, nom: str, quand: datetime, erreur: str) -> int:
-    """Passage en échec : compteur d'échecs + 1. Renvoie le nouveau nombre d'échecs consécutifs."""
+SEUIL_SOMMEIL = 3  # échecs consécutifs avant la mise en sommeil
+
+
+def enregistrer_echec(
+    conn: psycopg.Connection,
+    nom: str,
+    quand: datetime,
+    erreur: str,
+    seuil_sommeil: int = SEUIL_SOMMEIL,
+) -> tuple[int, bool]:
+    """Passage en échec : compteur d'échecs + 1, et mise en sommeil au seuil.
+
+    Renvoie (échecs consécutifs, la source vient-elle d'être mise en sommeil ?).
+    Dans un UPDATE, les colonnes à droite du `=` gardent leur ancienne valeur :
+    d'où `echecs_consecutifs + 1` répété dans chaque condition.
+    """
     with conn.transaction():
         ligne = conn.execute(
             """
-            UPDATE sources SET derniere_tentative = %s, derniere_erreur = %s,
-                echecs_consecutifs = echecs_consecutifs + 1
-            WHERE nom = %s
-            RETURNING echecs_consecutifs
+            UPDATE sources SET
+                derniere_tentative = %(quand)s,
+                derniere_erreur = %(erreur)s,
+                echecs_consecutifs = echecs_consecutifs + 1,
+                actif = echecs_consecutifs + 1 < %(seuil)s,
+                en_sommeil_depuis = CASE WHEN echecs_consecutifs + 1 >= %(seuil)s
+                                         THEN %(quand)s ELSE en_sommeil_depuis END
+            WHERE nom = %(nom)s
+            RETURNING echecs_consecutifs, actif
             """,
-            (quand, erreur[:500], nom),
+            {"quand": quand, "erreur": erreur[:500], "seuil": seuil_sommeil, "nom": nom},
         ).fetchone()
-    return ligne["echecs_consecutifs"]
+    return ligne["echecs_consecutifs"], not ligne["actif"]
+
+
+def reactiver_source(conn: psycopg.Connection, nom: str) -> bool:
+    """Réveille une source en sommeil (à la main). Renvoie False si la source n'existe pas."""
+    with conn.transaction():
+        curseur = conn.execute(
+            """
+            UPDATE sources SET actif = TRUE, echecs_consecutifs = 0, en_sommeil_depuis = NULL
+            WHERE nom = %s
+            """,
+            (nom,),
+        )
+    return curseur.rowcount == 1
 
 
 def journaliser_collecte(conn: psycopg.Connection, resume: dict) -> None:
@@ -181,11 +213,13 @@ def journaliser_collecte(conn: psycopg.Connection, resume: dict) -> None:
 
 
 def etat_sources(conn: psycopg.Connection) -> list[dict]:
-    """Une ligne par source : état, dernière réussite, erreur, articles écrits au total."""
+    """Une ligne par source : état, dernière réussite, erreur, articles écrits, mises en sommeil."""
     return conn.execute(
         """
         SELECT s.nom, s.type, s.actif, s.echecs_consecutifs, s.derniere_reussite,
-               s.derniere_erreur, COALESCE(SUM(c.ecrits), 0) AS articles_ecrits
+               s.derniere_erreur, s.en_sommeil_depuis,
+               COALESCE(SUM(c.ecrits), 0)                      AS articles_ecrits,
+               COUNT(c.id) FILTER (WHERE c.statut = 'sommeil') AS mises_en_sommeil
         FROM sources s LEFT JOIN collectes c ON c.source = s.nom
         GROUP BY s.nom
         ORDER BY s.type, s.nom

@@ -1,5 +1,6 @@
 """Migrations versionnées et table `sources` (vrai PostgreSQL, base `gazette_test`)."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg
@@ -107,3 +108,70 @@ def test_collecte_sans_source_refusee(conn):
         conn.execute(
             "INSERT INTO collectes (source, debut, statut) VALUES ('Inconnue', now(), 'ok')"
         )
+
+
+# --- Échecs et mise en sommeil ---------------------------------------------------
+
+
+def echouer(conn, nom: str, fois: int) -> list[tuple[int, bool]]:
+    quand = datetime.now(UTC)
+    return [
+        db.enregistrer_echec(conn, nom, quand, "ErreurTransitoire: HTTP 503") for _ in range(fois)
+    ]
+
+
+def test_sommeil_au_troisieme_echec(conn):
+    db.synchroniser_sources(conn, [une_source()])
+
+    assert echouer(conn, "Exemple", 3) == [(1, False), (2, False), (3, True)]
+    etat = source(conn, "Exemple")
+    assert etat["actif"] is False
+    assert etat["en_sommeil_depuis"] is not None
+    assert etat["derniere_erreur"] == "ErreurTransitoire: HTTP 503"
+
+
+def test_deux_echecs_ne_suffisent_pas(conn):
+    db.synchroniser_sources(conn, [une_source()])
+    echouer(conn, "Exemple", 2)
+
+    etat = source(conn, "Exemple")
+    assert (etat["actif"], etat["en_sommeil_depuis"]) == (True, None)
+
+
+def test_une_reussite_remet_a_zero_avant_le_seuil(conn):
+    db.synchroniser_sources(conn, [une_source()])
+    echouer(conn, "Exemple", 2)
+    db.enregistrer_reussite(conn, "Exemple", datetime.now(UTC), None, None)
+
+    assert echouer(conn, "Exemple", 1) == [(1, False)]
+
+
+def test_erreur_tronquee_a_500_caracteres(conn):
+    db.synchroniser_sources(conn, [une_source()])
+    db.enregistrer_echec(conn, "Exemple", datetime.now(UTC), "x" * 2000)
+
+    assert len(source(conn, "Exemple")["derniere_erreur"]) == 500
+
+
+def test_reactiver_une_source_en_sommeil(conn):
+    db.synchroniser_sources(conn, [une_source()])
+    echouer(conn, "Exemple", 3)
+
+    assert db.reactiver_source(conn, "Exemple") is True
+    etat = source(conn, "Exemple")
+    assert (etat["actif"], etat["echecs_consecutifs"], etat["en_sommeil_depuis"]) == (True, 0, None)
+
+
+def test_reactiver_une_source_inconnue(conn):
+    assert db.reactiver_source(conn, "Inconnue") is False
+
+
+def test_etat_sources_compte_les_mises_en_sommeil(conn):
+    db.synchroniser_sources(conn, [une_source()])
+    conn.execute(
+        "INSERT INTO collectes (source, debut, statut) VALUES"
+        " ('Exemple', now(), 'echec'), ('Exemple', now(), 'sommeil')"
+    )
+
+    (ligne,) = db.etat_sources(conn)
+    assert (ligne["nom"], ligne["mises_en_sommeil"]) == ("Exemple", 1)
