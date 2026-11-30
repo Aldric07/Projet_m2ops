@@ -25,12 +25,15 @@ import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from gazette import db, journal
 from gazette.collecteur import collecter_tout
 from gazette.controles import controler, metriques_nettoyage, publier_metriques
 from gazette.nettoyage import nettoyer
 from gazette.rapport import ecrire_rapport
+
+PARIS = ZoneInfo("Europe/Paris")  # affichage seulement : la base reste en UTC
 
 
 def _parametres() -> argparse.ArgumentParser:
@@ -81,15 +84,18 @@ def _parametres() -> argparse.ArgumentParser:
     return p
 
 
-def _date(valeur) -> str:
-    return valeur.strftime("%Y-%m-%d %H:%M") if valeur else "jamais"
+def _date(valeur: datetime | None) -> str:
+    """Date lisible, en heure de Paris (la base stocke tout en UTC)."""
+    if not valeur:
+        return "jamais"
+    return valeur.astimezone(PARIS).strftime("%Y-%m-%d %H:%M")
 
 
 def _afficher_etat(lignes: list[dict]) -> None:
     """Tableau lisible. État : actif, sommeil (3 échecs) ou inactif (collecte = non)."""
     print(
         f"{'source':<30} {'type':<4} {'état':<8} {'échecs':>6} {'articles':>8} {'sommeils':>8}"
-        "  dernière réussite"
+        "  dernière réussite (Paris)"
     )
     for r in lignes:
         if r["actif"]:
