@@ -1,7 +1,7 @@
 .git
 .github
 .venv
-data
+articles_bruts
 **/__pycache__
 **/*.egg-info
 .pytest_cache
