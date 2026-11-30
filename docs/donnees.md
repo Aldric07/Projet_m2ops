@@ -30,8 +30,16 @@ Migration : `002_sources.sql`.
 
 **Règles :**
 - `type` vaut `PQR` ou `PQN` : toute autre valeur est refusée par la base (contrainte `CHECK`).
+- **Un échec, c'est un passage raté après les reprises.** Une erreur passagère (HTTP 408, 425,
+  429, 500, 502, 503, 504, timeout, connexion refusée) est d'abord réessayée : **3 tentatives** en
+  tout, avec une attente de **2 s puis 4 s**, ou le temps demandé par le serveur (`Retry-After`),
+  plafonné à 60 s. Une erreur définitive (404, 403, 410, flux illisible) compte tout de suite.
 - Une source passe à `actif = false` après **3 échecs consécutifs**, et `en_sommeil_depuis` est
-  alors renseigné. Elle n'est plus collectée jusqu'à ce que quelqu'un la réveille à la main.
+  alors renseigné. Elle n'est plus collectée jusqu'à ce que quelqu'un la réveille à la main avec
+  `gazette sources reactiver NOM`, qui remet `actif = true`, `echecs_consecutifs = 0` et vide
+  `en_sommeil_depuis`. Une seule réussite avant le seuil remet le compteur à 0.
+- `actif = false` sans `en_sommeil_depuis` : la source est exclue par `collecte = non` dans le CSV,
+  elle n'est pas en sommeil.
 - Une resynchronisation du CSV met à jour `type`, `region` et `url_flux`, mais **ne réveille jamais**
   une source en sommeil et ne touche pas aux colonnes tenues par le collecteur.
 - `etag` et `last_modified` sont stockés **tels que reçus** (`W/` et guillemets compris) : le serveur
@@ -49,7 +57,7 @@ et lesquelles ont dormi ? ». Migration : `003_collectes.sql`.
 | `source` | texte, référence `sources(nom)` | Source collectée ; supprimer une source supprime son historique |
 | `debut` | date-heure UTC, obligatoire | Début du passage pour cette source |
 | `statut` | texte, obligatoire | Issue du passage (voir ci-dessous) |
-| `http` | entier | Code HTTP reçu (200, 304, 503…) ; vide si aucune réponse (timeout, connexion refusée) |
+| `http` | entier | Code HTTP de la dernière tentative (200, 304, 503…) ; vide si aucune réponse (timeout, connexion refusée) |
 | `recus` | entier, défaut `0` | Items lus dans le flux |
 | `ecrits` | entier, défaut `0` | Items nouveaux, écrits dans `articles_bruts/` |
 | `ignores` | entier, défaut `0` | Items déjà présents, donc pas réécrits |
@@ -62,8 +70,10 @@ et lesquelles ont dormi ? ». Migration : `003_collectes.sql`.
 |---|---|
 | `ok` | Flux lu, items traités |
 | `non_modifie` | Le serveur a répondu 304 : rien de nouveau depuis le dernier passage |
-| `echec` | Erreur ; `echecs_consecutifs` augmente |
-| `sommeil` | L'échec qui a fait passer la source en sommeil |
+| `echec` | Erreur après les reprises ; `echecs_consecutifs` augmente (journal en WARNING) |
+| `sommeil` | L'échec qui a fait passer la source en sommeil : journal en **ERROR**, et `gazette collecter` sort avec le code 1 pour que quelqu'un le voie |
+
+Une source déjà endormie n'est plus contactée : elle n'apparaît plus dans `collectes` jusqu'à son réveil.
 
 **Règle :** `ecrits + ignores = recus`. Les items ignorés sont les doublons, déjà écrits lors d'un
 passage précédent.
