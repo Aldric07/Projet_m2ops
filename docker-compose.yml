@@ -44,6 +44,70 @@ services:
     volumes:
       - ./articles_bruts:/app/articles_bruts
 
+  # Crée la base `airflow` (métadonnées d'Airflow), séparée de la base `gazette`.
+  # Service ponctuel et idempotent : ne fait rien si la base existe déjà.
+  airflow-db:
+    image: postgres:16-alpine
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-gazette-dev}
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        psql -h postgres -U gazette -d gazette -tAc
+        "SELECT 1 FROM pg_database WHERE datname = 'airflow'" | grep -q 1
+        || psql -h postgres -U gazette -d gazette -c "CREATE DATABASE airflow"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Orchestration : Airflow dans un conteneur dédié. Le DAG dags/collecte_flux.py lance
+  # `gazette init` puis `gazette collecter` toutes les 30 minutes, sans que personne n'appuie.
+  # `standalone` lance tous les composants (planificateur, interface, DAG) dans ce seul
+  # conteneur : suffisant pour la machine d'un membre (cf. docs/orchestration.md).
+  airflow:
+    build:
+      context: .
+      dockerfile: infra/airflow/Dockerfile
+    image: gazette-airflow:dev
+    command: ["standalone"]
+    restart: unless-stopped  # repart tout seul si Docker ou la machine redémarre
+    ports:
+      # Interface accessible seulement depuis la machine, sur le port 8081 par défaut
+      # (8080 est souvent déjà pris). Autre port : AIRFLOW_PORT=8090 dans un fichier .env.
+      - "127.0.0.1:${AIRFLOW_PORT:-8081}:8080"
+    environment:
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg://gazette:${POSTGRES_PASSWORD:-gazette-dev}@postgres:5432/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      # Sans ce réglage, un nouveau DAG reste en pause jusqu'à ce que quelqu'un clique.
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+      # Interface sans mot de passe : acceptable car elle n'écoute que sur 127.0.0.1.
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: Europe/Paris
+      # Pour notre code (gazette init / collecter)
+      DATABASE_URL: postgresql://gazette:${POSTGRES_PASSWORD:-gazette-dev}@postgres:5432/gazette
+      ARTICLES_BRUTS: /opt/airflow/articles_bruts
+      GAZETTE_SOURCES_CSV: /opt/gazette/projet/sources.csv
+    volumes:
+      - ./dags:/opt/airflow/dags:ro
+      - ./articles_bruts:/opt/airflow/articles_bruts
+      # Le dossier du projet, et non le seul fichier sources.csv : un fichier monté seul perd
+      # le lien dès qu'un éditeur ou git le remplace (FileNotFoundError dans le conteneur).
+      - .:/opt/gazette/projet:ro
+      - airflow-logs:/opt/airflow/logs
+    depends_on:
+      airflow-db:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/v2/monitor/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
 volumes:
   pgdata:
+  airflow-logs:
   
