@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<!-- Flux Atom synthétique encodé en ISO-8859-1 : updated au lieu de pubDate,
+     summary au lieu de description, id au lieu de guid, et un content à écarter. -->
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Flux Atom de test</title>
+  <id>urn:exemple:atom</id>
+  <updated>2026-11-30T05:00:00+01:00</updated>
+  <entry>
+    <title>Élections régionales : le débat s'anime</title>
+    <link href="https://exemple.test/elections?utm_source=rss&amp;id=42#haut"/>
+    <id>urn:exemple:1</id>
+    <updated>2026-11-30T05:00:00+01:00</updated>
+    <author><name>Jeanne Journaliste</name></author>
+    <category term="Politique"/>
+    <summary>Résumé court, accentué.</summary>
+    <content type="html">TEXTE INTEGRAL A NE JAMAIS STOCKER</content>
+  </entry>
+</feed>

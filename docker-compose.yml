@@ -42,8 +42,8 @@ services:
     environment:
       DATABASE_URL: postgresql://gazette:${POSTGRES_PASSWORD:-gazette-dev}@postgres:5432/gazette
     volumes:
-      - raw:/app/data
+      - ./articles_bruts:/app/articles_bruts
 
 volumes:
   pgdata:
-  raw:
+  

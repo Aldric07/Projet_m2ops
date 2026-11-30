@@ -21,8 +21,8 @@ RUN useradd --create-home --uid 10001 gazette
 WORKDIR /app
 COPY --from=build /wheels /wheels
 RUN pip install --no-cache-dir /wheels/* && rm -rf /wheels \
-    && mkdir -p /app/data && chown gazette:gazette /app/data
+    && mkdir -p /app/articles_bruts && chown gazette:gazette /app/articles_bruts
 COPY sources.csv ./
 USER gazette
 ENTRYPOINT ["python", "-m", "gazette.collect"]
-CMD ["--out-dir", "/app/data/raw"]
+CMD ["--out-dir", "/app/articles_bruts"]

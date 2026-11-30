@@ -1,8 +1,11 @@
 # Dictionnaire de données
 
-Base PostgreSQL `gazette`. Le schéma est décrit par les migrations versionnées de
-[`src/gazette/migrations/`](../src/gazette/migrations), appliquées dans l'ordre par `gazette migrate`
-(ou automatiquement par le service Compose `migrate`).
+Les données de La gazette vivent à deux endroits :
+
+- **les items bruts**, un fichier JSON par article collecté, dans [`articles_bruts/`](#items-bruts--articles_bruts) ;
+- **la base PostgreSQL `gazette`**, dont le schéma est décrit par les migrations versionnées de
+  [`src/gazette/migrations/`](../src/gazette/migrations), appliquées dans l'ordre par `gazette migrate`
+  (ou automatiquement par le service Compose `migrate`).
 
 ## Table `sources`
 
@@ -85,8 +88,78 @@ Une ligne par migration appliquée. Créée par `gazette migrate` lui-même.
 `articles`, `editions`, `themes` et `article_theme` (migration `001_schema_initial.sql`) viennent de
 la note de cadrage. Elles seront décrites ici quand elles seront remplies, à partir du TD 4.
 
-## À venir : `articles_bruts/`
+## Items bruts : `articles_bruts/`
 
-Les items bruts collectés (étape 3 du TD 3) seront décrits ici : un fichier JSON par item, ses champs
-(`id, source, lien, titre, resume, publie_le, recupere_le, rubrique, payload`) et la règle anti-doublon
-sur `(source, lien)`.
+Un fichier JSON par article collecté, produit par `gazette.flux` (lecture du flux) et écrit par
+`gazette.stockage` :
+
+```
+articles_bruts/<source>/<id>.json        ex. articles_bruts/la-croix/0781da1bec0e01cf47d817c726168195.json
+```
+
+`<source>` est le nom de la source sans accents ni espaces (`L'Humanité` → `l-humanite`).
+Le contenu du dossier n'est **jamais commité** (`.gitignore`) : seul `articles_bruts/.gitkeep` l'est.
+
+### Les champs
+
+| Champ | Type | Sens | Exemple |
+|---|---|---|---|
+| `id` | texte, 32 caractères | Empreinte SHA-256 de `(source, lien)` : identifie l'item et nomme le fichier | `0781da1bec0e01cf47d817c726168195` |
+| `source` | texte | Nom de la source, tel que dans `sources.csv` | `La Croix` |
+| `lien` | texte | Lien de l'article, **normalisé** (voir plus bas) | `https://www.la-croix.com/religion/…-20261129` |
+| `titre` | texte | Titre nettoyé : HTML retiré, entités décodées | `« Vous êtes un trésor ! » : une vibrante lettre…` |
+| `resume` | texte, 300 caractères au plus | Extrait nettoyé, coupé sur une fin de mot avec « … » ; vide si le flux n'en donne pas | `Ce livre, Lettre aux grands-parents…` |
+| `publie_le` | date-heure ISO 8601, UTC, ou `null` | Date de publication donnée par le flux (`pubDate` en RSS, `published` ou `updated` en Atom) | `2026-11-29T14:55:48+00:00` |
+| `recupere_le` | date-heure ISO 8601, UTC | Date de la collecte qui a écrit l'item | `2026-11-30T12:44:12.466567+00:00` |
+| `rubrique` | texte ou `null` | Première catégorie de l'item | `Politique` |
+| `payload` | objet | Champs bruts du flux, **tels que reçus mais filtrés** (voir plus bas) | `{"format": "rss20", "title": …}` |
+
+### La règle anti-doublon
+
+- La clé naturelle d'un item est **`(source, lien normalisé)`**. `id` en est l'empreinte, et le fichier
+  porte ce nom.
+- Un item dont le fichier existe déjà **n'est ni réécrit ni écrasé** : il est compté comme « ignoré ».
+  Deux passages de suite sur le même flux n'écrivent donc rien la seconde fois.
+- Le `guid` du flux n'est **pas** utilisé comme clé : il n'est pas fiable partout. Chez L'Humanité, par
+  exemple, il vaut `https://www.humanite.fr/?p=4001843`, sans rapport avec le lien de l'article.
+- L'écriture passe par un fichier temporaire (`.tmp-…`), puis un lien exclusif vers le nom final :
+  un fichier présent est toujours complet, et deux collectes simultanées ne peuvent pas écrire le même item.
+
+### La normalisation du lien
+
+Pour qu'un même article donne toujours le même lien, donc le même `id` :
+
+- espaces autour retirés ;
+- schéma et domaine en minuscules (`HTTPS://Exemple.TEST` → `https://exemple.test`) ;
+- fragment retiré (`#haut`) ;
+- paramètres de suivi retirés : ceux qui commencent par `utm_` ou `at_`, et `xtor`, `fbclid`, `gclid` ;
+- **les autres paramètres sont gardés** (`?id=42`) : ils peuvent désigner l'article.
+
+### Ce que contient `payload`
+
+Une **liste blanche** de champs du flux, recopiés tels que reçus (HTML et dates d'origine compris) :
+
+| Champ | Sens |
+|---|---|
+| `format` | Format du flux détecté : `rss20`, `atom10`… |
+| `title` | Titre d'origine, HTML compris |
+| `link` | Lien d'origine, avant normalisation |
+| `id` | `guid` (RSS) ou `id` (Atom) |
+| `published`, `updated` | Dates d'origine, en texte, avec leur fuseau |
+| `summary` | Extrait d'origine, HTML compris, limité à 2 000 caractères |
+| `categories` | Toutes les catégories de l'item |
+
+**Tout le reste est écarté**, en particulier :
+
+| Écarté | Pourquoi |
+|---|---|
+| `content`, `content:encoded`, `body` | Peuvent contenir l'article entier : on ne garde jamais le texte intégral |
+| `author`, `dc:creator` | Nom du journaliste : donnée personnelle |
+| `media:content`, `enclosure` | Images : droits sur l'image, et inutiles à la gazette |
+| `comments` | Commentaires : données personnelles, hors périmètre |
+
+### Les items ignorés et les flux illisibles
+
+- Un item **sans lien ou sans titre** n'est pas écrit.
+- Un contenu qui n'est pas un flux RSS/Atom (page d'erreur HTML, page anti-robots « Loading », réponse vide)
+  lève `FluxIllisible` : aucun item n'est écrit, et le collecteur compte un échec.
