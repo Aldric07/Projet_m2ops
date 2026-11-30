@@ -42,6 +42,14 @@ Réveiller une source mise en sommeil, une fois le problème compris ou corrigé
 docker compose run --rm --no-deps app sources reactiver "Sud Ouest"
 ```
 
+## Orchestration : la collecte toute seule, toutes les 30 min
+
+```bash
+bin/orchestrer
+```
+
+Démarre **Airflow** dans un conteneur dédié : le DAG `collecte_flux` lance `gazette init` puis `gazette collecter` **toutes les 30 minutes**, sans que personne n'appuie. Interface : **http://localhost:8081** (seulement depuis la machine). Un passage passe au **rouge** quand une source est mise en sommeil. Lancer un passage tout de suite : `docker compose exec airflow airflow dags trigger collecte_flux`. Choix, réglages et procédures : [docs/orchestration.md](docs/orchestration.md).
+
 ## Base de données
 
 PostgreSQL, base `gazette`. Le schéma est décrit par des **migrations versionnées** dans [src/gazette/migrations/](src/gazette/migrations), et la table `sources` est remplie depuis [sources.csv](sources.csv).
@@ -91,8 +99,10 @@ Les tests du collecteur utilisent un **faux serveur de flux local** (aucun appel
 | `articles_bruts/` | Items bruts collectés, un JSON par article (jamais commités, voir [docs/donnees.md](docs/donnees.md)) |
 | `src/gazette/migrations/` | Migrations SQL versionnées (`001_…`, `002_…`), appliquées dans l'ordre |
 | `tests/` | Tests ; `tests/fixtures/` contient des flux enregistrés |
-| `docs/` | Note de cadrage, stratégie CI/CD, pièges des flux, dictionnaire de données |
-| `bin/` | `dev` et `test` |
+| `docs/` | Note de cadrage, stratégie CI/CD, pièges des flux, dictionnaire de données, orchestration |
+| `bin/` | `dev` (une collecte à la main), `orchestrer` (Airflow), `test` |
+| `dags/` | Le DAG Airflow `collecte_flux` : la planification, décrite en code |
+| `infra/airflow/` | L'image Airflow, avec notre paquet installé dedans |
 | `sources.csv` | Les sources, leur flux, leurs conditions et si elles sont collectées |
 
 ## Contribuer

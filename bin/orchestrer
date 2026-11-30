@@ -1,0 +1,16 @@
+#!/usr/bin/env sh
+# Démarre l'orchestration : Airflow lance la collecte toutes les 30 minutes, tout seul.
+# Usage : bin/orchestrer
+set -eu
+cd "$(dirname "$0")/.."
+
+docker compose build migrate airflow                 # l'image du projet et l'image Airflow
+docker compose up -d --wait postgres                 # Postgres en fond
+docker compose run --rm migrate                      # base gazette : migrations + sources.csv
+docker compose up -d --wait airflow-db airflow       # base airflow, puis Airflow (attend qu'il réponde)
+
+echo
+echo "Airflow : http://localhost:${AIRFLOW_PORT:-8081} — DAG « collecte_flux », toutes les 30 min."
+echo "Lancer un passage tout de suite : docker compose exec airflow airflow dags trigger collecte_flux"
+echo "État des sources :                docker compose run --rm --no-deps app sources etat"
+echo "Arrêter :                         docker compose stop airflow"
