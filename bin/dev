@@ -1,15 +1,17 @@
 #!/usr/bin/env sh
 # Lance l'environnement de dev : Postgres, préparation de la base, puis une collecte.
-# Usage : bin/dev [--source "Sud Ouest"]
+# Usage : bin/dev                          toutes les sources actives
+#         bin/dev --source "Sud Ouest"     une seule source (option répétable)
 set -eu
 cd "$(dirname "$0")/.."
 
-docker compose build                         # une seule construction de l'image
-docker compose up -d --wait postgres         # Postgres en fond, attendu jusqu'à ce qu'il réponde
-docker compose run --rm migrate              # migrations + sources.csv (idempotent)
-docker compose run --rm --no-deps app "$@"   # une collecte (Postgres et migrate déjà faits)
+docker compose build                                 # une seule construction de l'image
+docker compose up -d --wait postgres                 # Postgres en fond, attendu jusqu'à ce qu'il réponde
+docker compose run --rm migrate                      # migrations + sources.csv (idempotent)
+docker compose run --rm --no-deps app collecter "$@" # une collecte (Postgres et migrate déjà faits)
 
+echo
 echo "Items bruts écrits dans articles_bruts/. Par source :"
 echo "  for d in articles_bruts/*/; do echo \"\$(ls \"\$d\" | wc -l) \$d\"; done"
 echo "État des sources :"
-echo "  docker compose exec postgres psql -U gazette -d gazette -c 'SELECT nom, actif, echecs_consecutifs FROM sources;'"
+echo "  docker compose run --rm --no-deps app sources etat"

@@ -8,6 +8,9 @@ Sans cette variable, ils sont sautés ; avec GAZETTE_EXIGER_BDD=1 (en CI), ils �
 from __future__ import annotations
 
 import os
+import threading
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, urlunsplit
 
 import psycopg
@@ -50,3 +53,66 @@ def conn(url_bdd):
     with db.connecter(url_bdd) as c:
         c.execute("TRUNCATE collectes, sources")
         yield c
+
+
+# --- Faux serveur de flux : évite de dépendre d'Internet et des vrais éditeurs ---------
+
+
+class FauxServeur:
+    """Serveur HTTP local. Chaque chemin renvoie ce que décide sa fonction de réponse :
+    `serveur.routes["/rss"] = lambda entetes: (200, {"ETag": '"v1"'}, b"<rss>…</rss>")`.
+    Les requêtes reçues (chemin, en-têtes) sont gardées dans `serveur.requetes`.
+    """
+
+    def __init__(self) -> None:
+        self.routes: dict[str, Callable[[dict], tuple[int, dict, bytes]]] = {}
+        self.requetes: list[tuple[str, dict]] = []
+        serveur = self
+
+        class Gestionnaire(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802 (nom imposé par http.server)
+                entetes = dict(self.headers)
+                serveur.requetes.append((self.path, entetes))
+                statut, entetes_reponse, corps = serveur.routes[self.path](entetes)
+                self.send_response(statut)
+                for cle, valeur in entetes_reponse.items():
+                    self.send_header(cle, valeur)
+                self.send_header("Content-Length", str(len(corps)))
+                self.end_headers()
+                self.wfile.write(corps)
+
+            def log_message(self, *args):  # pas de bruit dans la sortie des tests
+                pass
+
+        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), Gestionnaire)  # port libre au hasard
+        self.url = f"http://127.0.0.1:{self._httpd.server_port}"
+        # poll_interval court : l'arrêt du serveur à la fin du test prend 0,05 s au lieu de 0,5 s.
+        threading.Thread(
+            target=self._httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
+        ).start()
+
+    def nb_requetes(self, chemin: str) -> int:
+        return sum(1 for p, _ in self.requetes if p == chemin)
+
+    def arreter(self) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+
+
+@pytest.fixture
+def serveur():
+    s = FauxServeur()
+    yield s
+    s.arreter()
+
+
+@pytest.fixture
+def ajouter_source(conn):
+    """Ajoute une source dans la table, pointant vers une URL donnée (le faux serveur)."""
+
+    def _ajouter(nom: str, url: str, type_: str = "PQN") -> None:
+        conn.execute(
+            "INSERT INTO sources (nom, type, url_flux) VALUES (%s, %s, %s)", (nom, type_, url)
+        )
+
+    return _ajouter

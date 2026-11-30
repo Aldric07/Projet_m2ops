@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
+from datetime import datetime
 from importlib import resources
 from pathlib import Path
 
@@ -115,3 +116,78 @@ def synchroniser_sources(conn: psycopg.Connection, sources: list[SourceCsv]) -> 
                     "collecter": s.collecter,
                 },
             )
+
+
+# --- Collecteur : lecture des sources actives et enregistrement de chaque passage ---------
+
+
+def sources_actives(conn: psycopg.Connection, noms: list[str] | None = None) -> list[dict]:
+    """Les sources à collecter, par ordre alphabétique ; éventuellement limitées à `noms`."""
+    requete = "SELECT * FROM sources WHERE actif"
+    parametres: list = []
+    if noms:
+        requete += " AND nom = ANY(%s)"
+        parametres.append(noms)
+    return conn.execute(requete + " ORDER BY nom", parametres).fetchall()
+
+
+def enregistrer_reussite(
+    conn: psycopg.Connection,
+    nom: str,
+    quand: datetime,
+    etag: str | None,
+    last_modified: str | None,
+) -> None:
+    """Passage réussi (y compris 304) : compteur d'échecs remis à 0, validateurs mis à jour."""
+    with conn.transaction():
+        conn.execute(
+            """
+            UPDATE sources SET derniere_reussite = %s, derniere_tentative = %s,
+                echecs_consecutifs = 0, derniere_erreur = NULL,
+                etag = %s, last_modified = %s
+            WHERE nom = %s
+            """,
+            (quand, quand, etag, last_modified, nom),
+        )
+
+
+def enregistrer_echec(conn: psycopg.Connection, nom: str, quand: datetime, erreur: str) -> int:
+    """Passage en échec : compteur d'échecs + 1. Renvoie le nouveau nombre d'échecs consécutifs."""
+    with conn.transaction():
+        ligne = conn.execute(
+            """
+            UPDATE sources SET derniere_tentative = %s, derniere_erreur = %s,
+                echecs_consecutifs = echecs_consecutifs + 1
+            WHERE nom = %s
+            RETURNING echecs_consecutifs
+            """,
+            (quand, erreur[:500], nom),
+        ).fetchone()
+    return ligne["echecs_consecutifs"]
+
+
+def journaliser_collecte(conn: psycopg.Connection, resume: dict) -> None:
+    """Une ligne dans `collectes` pour ce passage de cette source."""
+    with conn.transaction():
+        conn.execute(
+            """
+            INSERT INTO collectes
+                (source, debut, statut, http, recus, ecrits, ignores, duree_ms, erreur)
+            VALUES (%(source)s, %(debut)s, %(statut)s, %(http)s, %(recus)s, %(ecrits)s,
+                    %(ignores)s, %(duree_ms)s, %(erreur)s)
+            """,
+            resume,
+        )
+
+
+def etat_sources(conn: psycopg.Connection) -> list[dict]:
+    """Une ligne par source : état, dernière réussite, erreur, articles écrits au total."""
+    return conn.execute(
+        """
+        SELECT s.nom, s.type, s.actif, s.echecs_consecutifs, s.derniere_reussite,
+               s.derniere_erreur, COALESCE(SUM(c.ecrits), 0) AS articles_ecrits
+        FROM sources s LEFT JOIN collectes c ON c.source = s.nom
+        GROUP BY s.nom
+        ORDER BY s.type, s.nom
+        """
+    ).fetchall()
