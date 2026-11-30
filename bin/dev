@@ -1,9 +1,19 @@
 #!/usr/bin/env sh
-# Lance l'environnement de dev : Postgres en fond, puis une collecte.
+# Lance l'environnement de dev : Postgres en fond, préparation de la base, puis une collecte.
 # Usage : bin/dev [--source "Sud Ouest"]
 set -eu
 cd "$(dirname "$0")/.."
+
+# 1. Postgres en fond, attendu jusqu'à ce qu'il réponde.
 docker compose up -d --build --wait postgres
+
+# 2. Migrations versionnées + synchronisation de sources.csv (idempotent).
+docker compose run --rm --build migrate
+
+# 3. Une collecte.
 docker compose run --rm --build app "$@"
+
 echo "Brut écrit dans le volume 'raw'. Pour le lire :"
 echo "  docker compose run --rm --entrypoint sh app -c 'cat /app/data/raw/*/*.json'"
+echo "État des sources :"
+echo "  docker compose exec postgres psql -U gazette -d gazette -c 'SELECT nom, actif, echecs_consecutifs FROM sources;'"

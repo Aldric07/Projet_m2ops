@@ -4,16 +4,22 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gazette"
-version = "0.1.0"
+version = "0.2.0"
 description = "La gazette : revue de presse automatique PQR / PQN"
 requires-python = ">=3.12"
-dependencies = ["feedparser>=6.0,<7"]
+dependencies = ["feedparser>=6.0,<7", "psycopg[binary]>=3.2,<4"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<9", "ruff>=0.6,<1"]
 
+[project.scripts]
+gazette = "gazette.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+gazette = ["migrations/*.sql"]
 
 [tool.ruff]
 line-length = 100

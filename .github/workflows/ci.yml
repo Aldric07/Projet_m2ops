@@ -27,6 +27,25 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    # Un vrai PostgreSQL pour les tests de base de données (base `gazette_test` créée par les tests).
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: gazette
+          POSTGRES_PASSWORD: gazette-ci
+          POSTGRES_DB: gazette
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gazette"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://gazette:gazette-ci@localhost:5432/gazette
+      # En CI, une base absente fait échouer les tests au lieu de les sauter en silence.
+      GAZETTE_EXIGER_BDD: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,7 +53,7 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -e ".[dev]"
-      - run: pytest -q
+      - run: pytest -q -rs
 
   build:
     # L'image n'est construite que si le lint et les tests passent.

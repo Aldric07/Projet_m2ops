@@ -9,12 +9,27 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gazette-dev}
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U gazette -d gazette"]
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # Prépare la base au démarrage : migrations versionnées + synchronisation de sources.csv.
+  # Service ponctuel : il s'arrête une fois le travail fait.
+  migrate:
+    build:
+      context: .
+      target: runtime
+    image: gazette:dev
+    entrypoint: ["gazette"]
+    command: ["init"]
+    environment:
+      DATABASE_URL: postgresql://gazette:${POSTGRES_PASSWORD:-gazette-dev}@postgres:5432/gazette
+      GAZETTE_SOURCES_CSV: /app/sources.csv
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   app:
     build:
@@ -22,8 +37,8 @@ services:
       target: runtime
     image: gazette:dev
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     environment:
       DATABASE_URL: postgresql://gazette:${POSTGRES_PASSWORD:-gazette-dev}@postgres:5432/gazette
     volumes:
