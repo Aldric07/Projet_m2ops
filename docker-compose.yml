@@ -41,8 +41,15 @@ services:
         condition: service_completed_successfully
     environment:
       DATABASE_URL: postgresql://gazette:${POSTGRES_PASSWORD:-gazette-dev}@postgres:5432/gazette
+      ALERTE_MAIL_A: ${ALERTE_MAIL_A:-}
+      ALERTE_SMTP_HOTE: ${ALERTE_SMTP_HOTE:-smtp.gmail.com}
+      ALERTE_SMTP_PORT: ${ALERTE_SMTP_PORT:-587}
+      ALERTE_SMTP_UTILISATEUR: ${ALERTE_SMTP_UTILISATEUR:-}
+      ALERTE_SMTP_MOT_DE_PASSE: ${ALERTE_SMTP_MOT_DE_PASSE:-}
+      ALERTE_WEBHOOK_URL: ${ALERTE_WEBHOOK_URL:-}
     volumes:
       - ./articles_bruts:/app/articles_bruts
+      - ./rapports:/app/rapports
 
   # Crée la base `airflow` (métadonnées d'Airflow), séparée de la base `gazette`.
   # Service ponctuel et idempotent : ne fait rien si la base existe déjà.
@@ -84,13 +91,25 @@ services:
       # Interface sans mot de passe : acceptable car elle n'écoute que sur 127.0.0.1.
       AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
       AIRFLOW__CORE__DEFAULT_TIMEZONE: Europe/Paris
+      # Le DAG est lu dans le dossier du projet (monté plus bas), et non dans un montage du
+      # seul dossier dags/ : celui-ci se décrochait dès que git supprimait et recréait dags/
+      # en changeant de branche (le DAG disparaissait d'Airflow, plus aucun passage).
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/gazette/projet/dags
       # Pour notre code (gazette init / collecter)
       DATABASE_URL: postgresql://gazette:${POSTGRES_PASSWORD:-gazette-dev}@postgres:5432/gazette
       ARTICLES_BRUTS: /opt/airflow/articles_bruts
+      RAPPORTS: /opt/airflow/rapports
+      # Alerte des contrôles de qualité : valeurs dans le fichier .env (jamais commité).
+      ALERTE_MAIL_A: ${ALERTE_MAIL_A:-}
+      ALERTE_SMTP_HOTE: ${ALERTE_SMTP_HOTE:-smtp.gmail.com}
+      ALERTE_SMTP_PORT: ${ALERTE_SMTP_PORT:-587}
+      ALERTE_SMTP_UTILISATEUR: ${ALERTE_SMTP_UTILISATEUR:-}
+      ALERTE_SMTP_MOT_DE_PASSE: ${ALERTE_SMTP_MOT_DE_PASSE:-}
+      ALERTE_WEBHOOK_URL: ${ALERTE_WEBHOOK_URL:-}
       GAZETTE_SOURCES_CSV: /opt/gazette/projet/sources.csv
     volumes:
-      - ./dags:/opt/airflow/dags:ro
       - ./articles_bruts:/opt/airflow/articles_bruts
+      - ./rapports:/opt/airflow/rapports
       # Le dossier du projet, et non le seul fichier sources.csv : un fichier monté seul perd
       # le lien dès qu'un éditeur ou git le remplace (FileNotFoundError dans le conteneur).
       - .:/opt/gazette/projet:ro

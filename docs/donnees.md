@@ -93,10 +93,53 @@ Une ligne par migration appliquée. Créée par `gazette migrate` lui-même.
 - **Une migration mergée ne se modifie plus jamais.** Pour changer le schéma, on ajoute un nouveau
   fichier (`004_…sql`).
 
+## Table `articles_propres`
+
+Les articles gardés par le nettoyage (TD 4), normalisés. Migration : `004_articles_propres.sql`.
+
+| Colonne | Type | Sens |
+|---|---|---|
+| `id` | texte, clé primaire | Même `id` que l'item brut (empreinte de `(source, lien)`) |
+| `source` | texte, référence `sources(nom)` | Titre de presse |
+| `lien` | texte | Lien normalisé vers l'article sur le site de l'éditeur |
+| `titre` | texte, non vide | Titre nettoyé (HTML retiré, entités décodées, encodage réparé) |
+| `resume` | texte, 300 caractères au plus | Extrait nettoyé et borné |
+| `publie_le` | date-heure UTC, obligatoire | Date de publication |
+| `recupere_le` | date-heure UTC | Date de la collecte |
+| `rubrique` | texte | Première catégorie du flux, souvent vide (La Croix) |
+| `titre_normalise` | texte | Forme de comparaison (minuscules, sans accents ni ponctuation), pour les doublons |
+| `fichier_brut` | texte | Chemin de l'item brut, relatif à `articles_bruts/` : **traçabilité** |
+| `traite_le` | date-heure UTC | Passage de nettoyage qui l'a gardé |
+
+## Table `rejets`
+
+Les items écartés, avec la règle qui les a écartés (cf. `docs/qualite.md`). Migration : `004`.
+
+| Colonne | Sens |
+|---|---|
+| `id`, `source`, `lien`, `titre`, `publie_le`, `fichier_brut`, `traite_le` | Comme dans `articles_propres` |
+| `regle` | Identifiant de la règle, ex. `R13_doublon_exact` |
+| `detail` | Pourquoi, ex. « même titre que Le Progrès (4e1d…) », « publié 410 j avant la collecte » |
+
+Chaque item brut traité est dans **une seule** des deux tables ; relancer le nettoyage ne traite
+rien deux fois (un item dont l'`id` est déjà présent est ignoré).
+
+## Tables `controles` et `metriques`
+
+Migration : `005_controles.sql`. Écrites après chaque passage.
+
+- `controles` : `verifie_le`, `fait`, `ok`, `valeur`, `seuil`, `message`, pour chaque fait vérifié
+  (cf. `docs/qualite.md`). Sert à l'historique et à n'alerter qu'au moment où un fait devient faux.
+- `metriques` : `mesure_le`, `nom`, `valeur`, `etiquettes` (JSON). Noms : `nettoyage_entres`,
+  `nettoyage_gardes`, `nettoyage_rejetes`, `nettoyage_illisibles`, `nettoyage_duree_ms`,
+  `nettoyage_rejets` (étiquette `regle`), `nettoyage_entres_source` et `nettoyage_rejets_source`
+  (étiquette `source`), `controle_<fait>` (étiquette `ok`). Lues par la supervision au TD 8.
+
 ## Tables prévues
 
 `articles`, `editions`, `themes` et `article_theme` (migration `001_schema_initial.sql`) viennent de
-la note de cadrage. Elles seront décrites ici quand elles seront remplies, à partir du TD 4.
+la note de cadrage. `articles_propres` remplace `articles` pour les articles nettoyés ; `editions`,
+`themes` et `article_theme` seront remplies au regroupement par thèmes (TD 5).
 
 ## Items bruts : `articles_bruts/`
 
@@ -173,3 +216,32 @@ Une **liste blanche** de champs du flux, recopiés tels que reçus (HTML et date
 - Un item **sans lien ou sans titre** n'est pas écrit.
 - Un contenu qui n'est pas un flux RSS/Atom (page d'erreur HTML, page anti-robots « Loading », réponse vide)
   lève `FluxIllisible` : aucun item n'est écrit, et le collecteur compte un échec.
+
+## Contrat de données
+
+**Ce qu'on stocke.** Uniquement ce qu'on a le droit de republier : titre, extrait court (300
+caractères au plus), lien vers l'article, date, source et rubrique. **Ce qu'on ne stocke jamais** :
+le texte intégral (`content`, `content:encoded`, `body`), les noms d'auteurs (`author`,
+`dc:creator`), les images (`media:*`, `enclosure`), les commentaires. Aucune donnée personnelle.
+
+**Fraîcheur.** Une collecte toutes les 30 minutes (Airflow) ; le nettoyage et les contrôles
+suivent dans le même passage. Une édition ne contient que des articles publiés depuis moins de
+24 h (`R04_trop_vieux`). Le contrôle `collecte_recente` alerte après 90 minutes sans collecte réussie.
+
+**Rétention.**
+
+| Données | Durée | Ensuite |
+|---|---|---|
+| Items bruts (`articles_bruts/`) | **90 jours** | supprimés |
+| `rejets` | **30 jours** | supprimés (le rapport du jour en garde la trace chiffrée) |
+| `articles_propres` | **1 an** | supprimés |
+| Éditions (TD 5 et suivants) | **1 mois** en ligne | déplacées vers un stockage froid (archive compressée), puis supprimées à 1 an |
+| `controles`, `metriques`, `collectes` | **1 an** | supprimés |
+| Rapports de qualité (`rapports/`) | **1 an** | supprimés |
+
+La purge sera automatisée par une tâche Airflow quotidienne (prévue avec la mise en production).
+
+**Traçabilité.** D'un article propre ou d'un rejet, on retrouve l'item brut
+(`articles_bruts/<fichier_brut>`), donc ce que la source a publié et quand on l'a collecté, et la
+source dans la table `sources`. D'un rejet, on sait quelle règle l'a écarté et pourquoi (`regle`,
+`detail`).

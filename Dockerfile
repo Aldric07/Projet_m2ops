@@ -17,12 +17,14 @@ CMD ["sh", "-c", "ruff check . && ruff format --check . && pytest -q"]
 # --- Étape finale : image d'exécution, petite et non root ---
 FROM python:3.12-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
-    ARTICLES_BRUTS=/app/articles_bruts GAZETTE_SOURCES_CSV=/app/sources.csv
+    ARTICLES_BRUTS=/app/articles_bruts GAZETTE_SOURCES_CSV=/app/sources.csv \
+    RAPPORTS=/app/rapports
 RUN useradd --create-home --uid 10001 gazette
 WORKDIR /app
 COPY --from=build /wheels /wheels
 RUN pip install --no-cache-dir /wheels/* && rm -rf /wheels \
-    && mkdir -p /app/articles_bruts && chown gazette:gazette /app/articles_bruts
+    && mkdir -p /app/articles_bruts /app/rapports \
+    && chown gazette:gazette /app/articles_bruts /app/rapports
 COPY sources.csv ./
 USER gazette
 ENTRYPOINT ["gazette"]

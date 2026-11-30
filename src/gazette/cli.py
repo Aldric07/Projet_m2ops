@@ -7,9 +7,14 @@
   gazette sources reactiver NOM         réveille une source mise en sommeil
   gazette collecter [--source NOM ...]  collecte les sources actives (ou seulement NOM) ;
                                         code de sortie 1 si une source vient d'être mise en sommeil
+  gazette nettoyer                      items bruts → articles_propres / rejets, métriques,
+                                        rapport de qualité du jour (rapports/qualite-YYYY-MM-DD.md)
+  gazette controler                     faits vérifiés sur les données, métriques, alerte webhook ;
+                                        code de sortie 1 si un fait est faux
 
 L'adresse de la base vient de --database-url ou de la variable DATABASE_URL ;
-le dossier des items bruts de --articles-bruts ou de ARTICLES_BRUTS (défaut : articles_bruts).
+le dossier des items bruts de --articles-bruts ou de ARTICLES_BRUTS (défaut : articles_bruts),
+celui des rapports de --rapports ou de RAPPORTS (défaut : rapports).
 """
 
 from __future__ import annotations
@@ -18,10 +23,14 @@ import argparse
 import json
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 from gazette import db, journal
 from gazette.collecteur import collecter_tout
+from gazette.controles import controler, metriques_nettoyage, publier_metriques
+from gazette.nettoyage import nettoyer
+from gazette.rapport import ecrire_rapport
 
 
 def _parametres() -> argparse.ArgumentParser:
@@ -43,6 +52,12 @@ def _parametres() -> argparse.ArgumentParser:
         default=Path(os.environ.get("ARTICLES_BRUTS", "articles_bruts")),
         help="dossier des items bruts (défaut : variable ARTICLES_BRUTS, sinon articles_bruts)",
     )
+    p.add_argument(
+        "--rapports",
+        type=Path,
+        default=Path(os.environ.get("RAPPORTS", "rapports")),
+        help="dossier des rapports de qualité (défaut : variable RAPPORTS, sinon rapports)",
+    )
 
     sous = p.add_subparsers(dest="commande", required=True)
     sous.add_parser("init", help="migrations + synchronisation de sources.csv")
@@ -61,6 +76,8 @@ def _parametres() -> argparse.ArgumentParser:
         metavar="NOM",
         help="ne collecter que cette source (option répétable)",
     )
+    sous.add_parser("nettoyer", help="nettoie les nouveaux items bruts et écrit le rapport")
+    sous.add_parser("controler", help="contrôles de qualité, métriques et alerte")
     return p
 
 
@@ -126,6 +143,21 @@ def main(argv: list[str] | None = None) -> int:
                     "Après correction : gazette sources reactiver NOM",
                     file=sys.stderr,
                 )
+                return 1
+
+        elif args.commande == "nettoyer":
+            journal.configurer()
+            compteurs = nettoyer(conn, args.articles_bruts)
+            publier_metriques(conn, datetime.now(UTC), metriques_nettoyage(compteurs))
+            chemin, _ = ecrire_rapport(conn, args.rapports, dernier_passage=compteurs)
+            print(json.dumps({"rapport": str(chemin)}, ensure_ascii=False))
+
+        elif args.commande == "controler":
+            journal.configurer()
+            resultat = controler(conn)
+            if resultat["faux"]:
+                # Code de sortie 1 : la tâche Airflow passe au rouge tant qu'un fait est faux.
+                print(f"contrôle(s) en échec : {', '.join(resultat['faux'])}", file=sys.stderr)
                 return 1
     return 0
 

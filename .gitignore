@@ -9,4 +9,6 @@ dist/
 .env
 articles_bruts/*
 !articles_bruts/.gitkeep
+rapports/*
+!rapports/.gitkeep
 .DS_Store

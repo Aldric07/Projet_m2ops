@@ -37,7 +37,13 @@ def test_versions_enregistrees(conn):
         r["version"] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version")
     ]
 
-    assert versions == ["001_schema_initial", "002_sources", "003_collectes"]
+    assert versions == [
+        "001_schema_initial",
+        "002_sources",
+        "003_collectes",
+        "004_articles_propres",
+        "005_controles",
+    ]
 
 
 # --- Lecture de sources.csv (sans base) ------------------------------------------
