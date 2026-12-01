@@ -134,6 +134,10 @@ services:
       GAZETTE_SOURCES_CSV: /opt/gazette/projet/sources.csv
       # Regroupement par thèmes (TD 5)
       GAZETTE_CONFIG_CLUSTERING: /opt/gazette/projet/config/clustering.yaml
+      # Évaluation et registre (TD 6) : seuils, et dépôt git lu pour la promotion automatique
+      # (seuls les paramètres de la branche main peuvent devenir une version candidate).
+      GAZETTE_CONFIG_EVALUATION: /opt/gazette/projet/config/evaluation.yaml
+      GAZETTE_DEPOT: /opt/gazette/projet
       MLFLOW_TRACKING_URI: http://mlflow:5000
       MLFLOW_DISABLE_AGENT_HINT: "1"
       HF_HOME: /opt/airflow/modeles               # modèle téléchargé une fois, gardé dans le volume

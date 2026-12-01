@@ -13,7 +13,17 @@
   gazette controler                     faits vérifiés sur les données, métriques, alerte webhook ;
                                         code de sortie 1 si un fait est faux
   gazette regrouper                     thèmes des dernières 24 h (embeddings, HDBSCAN, c-TF-IDF),
-                                        run tracé dans la table runs et dans MLflow
+                                        avec la version en service du registre ; run tracé
+  gazette evaluer [--run RUN]           verdict du dernier run (seuils, dérive) : thèmes publiés
+                                        ou retirés, candidate promue ou recalée ; code 3 si recalé
+  gazette evaluer --reference FICHIER   en CI, sans base : les paramètres de config/clustering.yaml
+                                        sur les données de référence ; code 3 si recalé
+  gazette modele etat                   registre des versions et dernières promotions
+  gazette modele en-service             la version qui tourne et ses paramètres (JSON)
+  gazette modele promouvoir V --par QUI met la version V en service (tracé)
+  gazette modele retour-arriere --par QUI  remet en service la version d'avant (tracé)
+  gazette relire --par QUI              relecture humaine d'un échantillon du run du jour
+  gazette reference exporter            fige les données du dernier run publié pour la CI
 
 L'adresse de la base vient de --database-url ou de la variable DATABASE_URL ;
 le dossier des items bruts de --articles-bruts ou de ARTICLES_BRUTS (défaut : articles_bruts),
@@ -85,6 +95,35 @@ def _parametres() -> argparse.ArgumentParser:
     sous.add_parser("nettoyer", help="nettoie les nouveaux items bruts et écrit le rapport")
     sous.add_parser("controler", help="contrôles de qualité, métriques et alerte")
     sous.add_parser("regrouper", help="thèmes des dernières 24 h, run tracé")
+
+    evaluer = sous.add_parser("evaluer", help="évalue le dernier run (ou la référence, en CI)")
+    evaluer.add_argument("--run", help="run à évaluer (défaut : le dernier pas encore évalué)")
+    evaluer.add_argument(
+        "--reference", type=Path, help="sans base : évaluer ces données de référence (CI)"
+    )
+
+    modele = sous.add_parser("modele", help="registre des versions du modèle")
+    actions_modele = modele.add_subparsers(dest="action", required=True)
+    actions_modele.add_parser("etat", help="les versions et les dernières promotions")
+    actions_modele.add_parser("en-service", help="la version en service (JSON)")
+    promouvoir = actions_modele.add_parser("promouvoir", help="met une version en service")
+    promouvoir.add_argument("version", help="ex. v2")
+    retour = actions_modele.add_parser("retour-arriere", help="revient à la version d'avant")
+    for a in (promouvoir, retour):
+        a.add_argument("--par", required=True, help="qui décide (prénom), gardé dans le registre")
+        a.add_argument("--motif", help="pourquoi, gardé dans le registre")
+
+    relire = sous.add_parser("relire", help="relecture humaine d'un échantillon d'articles")
+    relire.add_argument("--par", required=True, help="qui relit (prénom)")
+    relire.add_argument("--run", help="run à relire (défaut : celui des thèmes du jour)")
+    relire.add_argument("--taille", type=int, help="défaut : relecture.taille_echantillon")
+    relire.add_argument("--graine", type=int, help="tirage reproductible")
+
+    reference = sous.add_parser("reference", help="jeu de référence de la CI")
+    actions_ref = reference.add_subparsers(dest="action", required=True)
+    exporter = actions_ref.add_parser("exporter", help="fige les données du dernier run publié")
+    exporter.add_argument("--run", help="défaut : le dernier run publié")
+    exporter.add_argument("--sortie", type=Path, default=Path("data/evaluation/reference.json.gz"))
     return p
 
 
@@ -118,25 +157,187 @@ def _afficher_etat(lignes: list[dict]) -> None:
             print(f"{'':<30} └ {r['derniere_erreur']}")
 
 
-def _regrouper(conn) -> int:
-    """Un run de regroupement, avec la configuration de config/clustering.yaml."""
-    from gazette import configuration
-    from gazette.embeddings import encodeur_depuis
-    from gazette.themes import SuiviMLflow, lancer_run
+RECALE = 3  # code de sortie d'un run recalé : la tâche Airflow échoue sans être relancée
 
-    config = configuration.charger()
+
+def _suivi():
+    from gazette.themes import SuiviMLflow
+
     uri = os.environ.get("MLFLOW_TRACKING_URI")
-    suivi = SuiviMLflow(uri) if uri else None
-    if suivi is None:
-        print("MLFLOW_TRACKING_URI non défini : run tracé dans la table runs seulement",
-              file=sys.stderr)  # fmt: skip
-    resume = lancer_run(conn, config, encodeur_depuis(config), suivi)
+    if not uri:
+        print("MLFLOW_TRACKING_URI non défini : traçage dans la base seulement", file=sys.stderr)
+        return None
+    return SuiviMLflow(uri)
+
+
+def _regrouper(conn) -> int:
+    """Un run de regroupement, avec les paramètres de la version en service du registre.
+
+    Si config/clustering.yaml (sur main) apporte des paramètres nouveaux, ils deviennent une
+    version candidate, évaluée par ce run (cf. gazette.registre).
+    """
+    from gazette import configuration, registre
+    from gazette.embeddings import encodeur_depuis
+    from gazette.themes import lancer_run
+
+    chemin = configuration.chemin_configuration()
+    branche, commit = registre.etat_git(
+        Path(os.environ.get("GAZETTE_DEPOT", chemin.resolve().parent.parent))
+    )
+    version, pourquoi = registre.preparer_version(
+        conn, configuration.charger(chemin), datetime.now(UTC), branche, commit
+    )
+    print(f"version : {pourquoi}", file=sys.stderr)
+    parametres = version["parametres"]
+    resume = lancer_run(
+        conn, parametres, encodeur_depuis(parametres), _suivi(), version=version["version"]
+    )
     print(json.dumps(resume, ensure_ascii=False, default=str))
+    return 0
+
+
+def _evaluer(conn, run_id: str | None) -> int:
+    from gazette import evaluation
+    from gazette.themes import evaluer_run, run_a_evaluer
+
+    run_id = run_id or run_a_evaluer(conn)
+    if run_id is None:
+        print("aucun run réussi à évaluer", file=sys.stderr)
+        return 1
+    resume = evaluer_run(conn, run_id, evaluation.charger(), _suivi())
+    print(json.dumps(resume, ensure_ascii=False))
+    if resume["verdict"] == "recale":
+        print(f"run recalé : {'; '.join(resume['raisons'])}", file=sys.stderr)
+        return RECALE
+    return 0
+
+
+def _evaluer_reference(chemin: Path) -> int:
+    """En CI : les paramètres du dépôt sur les données de référence, sans base."""
+    from gazette import configuration, evaluation, reference
+
+    try:
+        resultat = reference.evaluer_reference(
+            reference.charger(chemin), configuration.charger(), evaluation.charger()
+        )
+    except reference.ModeleDifferent as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    print(json.dumps(resultat, ensure_ascii=False, indent=2))
+    resume_ci = os.environ.get("GITHUB_STEP_SUMMARY")
+    if resume_ci:  # tableau lisible dans l'onglet « Summary » de la CI
+        m = resultat["metriques"]
+        lignes = [
+            f"## Évaluation du regroupement : **{resultat['verdict']}**",
+            f"Données de référence : run `{resultat['reference']['run_id']}`, "
+            f"{resultat['reference']['nb_articles']} articles, figées il y a "
+            f"{resultat['reference']['age_jours']} jour(s).",
+            "",
+            "| Thèmes | Taille médiane | Plus gros thème | Bruit | Silhouette |",
+            "|---:|---:|---:|---:|---:|",
+            f"| {m['nb_themes']} | {m['taille_mediane']} | {m['part_plus_gros_theme']:.1%} "
+            f"| {m['part_bruit']:.1%} | {m['silhouette'] or 0:.3f} |",
+            "",
+            *[f"- {r}" for r in resultat["raisons"]],
+        ]
+        with open(resume_ci, "a", encoding="utf-8") as f:
+            f.write("\n".join(lignes) + "\n")
+    if resultat["verdict"] == "recale":
+        print(f"paramètres recalés : {'; '.join(resultat['raisons'])}", file=sys.stderr)
+        return RECALE
+    return 0
+
+
+def _modele(conn, args) -> int:
+    from gazette import registre
+
+    if args.action == "en-service":
+        version = registre.en_service(conn)
+        if version is None:
+            print("aucune version en service", file=sys.stderr)
+            return 1
+        print(json.dumps(version, ensure_ascii=False, indent=2, default=str))
+        return 0
+    if args.action == "etat":
+        print(f"{'version':<8} {'statut':<11} {'promue le (Paris)':<17} {'par':<26} run / commit")
+        for v in registre.versions(conn):
+            print(
+                f"{v['version']:<8} {v['statut']:<11} {_date(v['promue_le']):<17} "
+                f"{(v['par_qui'] or ''):<26} {v['run_id'] or '-'} / {(v['commit_git'] or '-')[:7]}"
+            )
+        print("\ndernières promotions :")
+        for h in registre.historique(conn):
+            print(
+                f"  {_date(h['le'])}  {h['action']:<15} {h['version']:<5} "
+                f"(avant : {h['precedente'] or '-'})  par {h['par_qui']}  {h['motif'] or ''}"
+            )
+        return 0
+    try:
+        maintenant = datetime.now(UTC)
+        if args.action == "promouvoir":
+            version = registre.promouvoir(conn, args.version, args.par, maintenant, args.motif)
+        else:
+            version = registre.retour_arriere(conn, args.par, maintenant, args.motif)
+    except registre.ErreurRegistre as e:
+        print(str(e), file=sys.stderr)
+        return 1
+    print(json.dumps({"en_service": version["version"], "par": args.par}, ensure_ascii=False))
+    return 0
+
+
+def _relire(conn, args) -> int:
+    from gazette import evaluation, relecture
+
+    run_id = args.run or relecture.run_par_defaut(conn)
+    if run_id is None:
+        print("aucun thème du jour à relire", file=sys.stderr)
+        return 1
+    taille = args.taille or evaluation.charger()["relecture"]["taille_echantillon"]
+    articles = relecture.echantillon(conn, run_id, taille, args.graine)
+    print(f"Relecture du run {run_id} : {len(articles)} articles. Réponses : o / n / p (passer).")
+    reponses = []
+    for i, a in enumerate(articles, start=1):
+        print(f"\n[{i}/{len(articles)}] {a['titre']}  ({a['source']})")
+        print(f"   thème : {a['theme']}  ({a['taille']} articles)")
+        for voisin in a["voisins"]:
+            print(f"     · {voisin}")
+        reponse = ""
+        while reponse not in ("o", "n", "p"):
+            reponse = input("   bien placé ? [o/n/p] ").strip().lower()[:1]
+        if reponse == "p":
+            continue
+        commentaire = input("   commentaire (facultatif) : ").strip()
+        reponses.append({**a, "bien_place": reponse == "o", "commentaire": commentaire})
+    bilan = relecture.enregistrer(conn, run_id, reponses, args.par)
+    suivi = _suivi()
+    mlflow_id = conn.execute(
+        "SELECT mlflow_run_id FROM runs WHERE run_id = %s", (run_id,)
+    ).fetchone()["mlflow_run_id"]
+    if suivi and mlflow_id and bilan["part_bien_places"] is not None:
+        try:
+            suivi.metrique_apres_coup(mlflow_id, "relecture_bien_places", bilan["part_bien_places"])
+        except Exception as e:  # MLflow indisponible : la relecture est déjà en base
+            print(f"MLflow : {e!r}", file=sys.stderr)
+    print(json.dumps(bilan, ensure_ascii=False))
+    return 0
+
+
+def _exporter_reference(conn, args) -> int:
+    from gazette import configuration, reference
+    from gazette.embeddings import encodeur_depuis
+
+    # Vecteurs calculés avec le modèle de config/clustering.yaml : c'est lui que la PR propose.
+    resume = reference.exporter(
+        conn, encodeur_depuis(configuration.charger()), args.sortie, args.run
+    )
+    print(json.dumps(resume, ensure_ascii=False))
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parametres().parse_args(argv)
+    if args.commande == "evaluer" and args.reference:
+        return _evaluer_reference(args.reference)  # en CI : pas de base
     if not args.database_url:
         print("DATABASE_URL manquant", file=sys.stderr)
         return 2
@@ -199,6 +400,19 @@ def main(argv: list[str] | None = None) -> int:
         elif args.commande == "regrouper":
             journal.configurer()
             return _regrouper(conn)
+
+        elif args.commande == "evaluer":
+            journal.configurer()
+            return _evaluer(conn, args.run)
+
+        elif args.commande == "modele":
+            return _modele(conn, args)
+
+        elif args.commande == "relire":
+            return _relire(conn, args)
+
+        elif args.commande == "reference":
+            return _exporter_reference(conn, args)
     return 0
 
 

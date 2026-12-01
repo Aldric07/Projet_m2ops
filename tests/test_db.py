@@ -44,6 +44,7 @@ def test_versions_enregistrees(conn):
         "004_articles_propres",
         "005_controles",
         "006_themes",
+        "007_evaluation",
     ]
 
 
