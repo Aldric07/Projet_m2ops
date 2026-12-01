@@ -79,6 +79,9 @@ class FauxSuivi:
     def terminer(self, reussi):
         self.statut = "FINISHED" if reussi else "FAILED"
 
+    def interrompre(self, mlflow_run_id):
+        self.interrompus = [*getattr(self, "interrompus", []), mlflow_run_id]
+
 
 def inserer(conn, titres=TITRES, publie=MAINTENANT - timedelta(hours=2)):
     conn.execute("INSERT INTO sources (nom, type, url_flux) VALUES ('Test', 'PQN', 'https://x')")
@@ -251,3 +254,87 @@ def test_configuration_du_depot():
     assert config["fenetre_heures"] == 24
     assert config["regroupement"]["algorithme"] == "hdbscan"
     assert len(config["embeddings"]["revision"]) == 40  # révision épinglée (sha Git)
+
+
+# --- Run tué en cours de route (constaté le 01/12 : délai dépassé, machine en veille) ------
+
+
+class TacheTuee(BaseException):
+    """Comme un arrêt brutal de la tâche : pas une Exception, le code ne peut pas la rattraper."""
+
+
+def test_run_tue_reste_en_cours_avec_son_id_mlflow(conn):
+    inserer(conn)
+
+    class EncodeurTue(EncodeurHachage):
+        def encoder(self, textes):
+            raise TacheTuee()
+
+    with pytest.raises(TacheTuee):
+        lancer_run(conn, CONFIG, EncodeurTue(), FauxSuivi(), maintenant=MAINTENANT)
+
+    run = conn.execute("SELECT statut, mlflow_run_id FROM runs").fetchone()
+    # L'id MLflow est enregistré dès le début : on saura quel run MLflow clore.
+    assert (run["statut"], run["mlflow_run_id"]) == ("en_cours", "mlflow-123")
+
+
+def test_le_run_suivant_clot_les_runs_interrompus(conn):
+    inserer(conn)
+
+    class EncodeurTue(EncodeurHachage):
+        def encoder(self, textes):
+            raise TacheTuee()
+
+    with pytest.raises(TacheTuee):
+        lancer_run(conn, CONFIG, EncodeurTue(), FauxSuivi(), maintenant=MAINTENANT)
+    suivi = FauxSuivi()
+
+    lancer_run(conn, CONFIG, EncodeurHachage(), suivi, maintenant=MAINTENANT + timedelta(hours=2))
+
+    statuts = [r["statut"] for r in conn.execute("SELECT statut FROM runs ORDER BY debut")]
+    erreur = conn.execute("SELECT erreur FROM runs ORDER BY debut LIMIT 1").fetchone()["erreur"]
+    assert statuts == ["echoue", "reussi"]
+    assert erreur.startswith("interrompu")
+    assert suivi.interrompus == ["mlflow-123"]  # clos aussi dans MLflow
+
+
+def test_un_run_recent_en_cours_n_est_pas_clos(conn):
+    from gazette.themes import clore_runs_interrompus
+
+    inserer(conn)
+
+    class EncodeurTue(EncodeurHachage):
+        def encoder(self, textes):
+            raise TacheTuee()
+
+    with pytest.raises(TacheTuee):
+        lancer_run(conn, CONFIG, EncodeurTue(), maintenant=MAINTENANT)
+
+    # 20 minutes plus tard : il tourne peut-être encore, on n'y touche pas.
+    assert clore_runs_interrompus(conn, None, MAINTENANT + timedelta(minutes=20)) == []
+
+
+def test_modele_charge_sans_reseau_puis_telecharge_si_absent(monkeypatch):
+    import sys
+    import types
+
+    from gazette.embeddings import EncodeurSentenceTransformers
+
+    appels = []
+
+    class FauxModele:
+        def __init__(self, nom, local_files_only=False, **options):
+            appels.append(local_files_only)
+            if local_files_only and len(appels) == 1:
+                raise OSError("pas en cache")
+
+        def encode(self, textes, **options):
+            return np.ones((len(textes), 4), dtype=np.float32)
+
+    monkeypatch.setitem(
+        sys.modules, "sentence_transformers", types.SimpleNamespace(SentenceTransformer=FauxModele)
+    )
+    EncodeurSentenceTransformers("m", "r").encoder(["a"])  # pas en cache : téléchargé
+    EncodeurSentenceTransformers("m", "r").encoder(["a"])  # en cache : aucun appel réseau
+
+    assert appels == [True, False, True]

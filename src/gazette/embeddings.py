@@ -43,12 +43,18 @@ class EncodeurSentenceTransformers:
         if self._modele is None:
             from sentence_transformers import SentenceTransformer  # lourd : import tardif
 
-            self._modele = SentenceTransformer(
-                self.nom,
-                revision=self.revision,
-                device="cpu",
-                cache_folder=os.environ.get("GAZETTE_CACHE_MODELES"),
-            )
+            options = {
+                "revision": self.revision,
+                "device": "cpu",
+                "cache_folder": os.environ.get("GAZETTE_CACHE_MODELES"),
+            }
+            try:
+                # D'abord sans réseau : le modèle est en cache après le premier téléchargement.
+                # Sinon la bibliothèque interroge huggingface.co à chaque run, et un run lancé
+                # au réveil de la machine, réseau pas encore prêt, se bloquait (constaté le 01/12).
+                self._modele = SentenceTransformer(self.nom, local_files_only=True, **options)
+            except OSError:
+                self._modele = SentenceTransformer(self.nom, **options)  # premier téléchargement
         vecteurs = self._modele.encode(
             textes, batch_size=self.taille_lot, show_progress_bar=False, convert_to_numpy=True
         )

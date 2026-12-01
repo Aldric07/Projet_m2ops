@@ -80,6 +80,12 @@ class SuiviMLflow:
     def artefact_texte(self, texte: str, nom: str) -> None:
         self.mlflow.log_text(texte, nom)
 
+    def interrompre(self, mlflow_run_id: str) -> None:
+        """Clôt en FAILED un run MLflow resté ouvert (tâche arrêtée avant la fin)."""
+        from mlflow.tracking import MlflowClient
+
+        MlflowClient().set_terminated(mlflow_run_id, status="FAILED")
+
     def uri_artefacts(self) -> str:
         return self.mlflow.get_artifact_uri()
 
@@ -113,6 +119,37 @@ def _artefacts(articles, etiquettes, probabilites, noms, numeros, nb_mots_nom) -
     }
 
 
+INTERRUPTION_APRES = timedelta(hours=1)  # un run sain dure moins d'une minute
+ERREUR_INTERRUPTION = "interrompu : tâche arrêtée avant la fin (délai dépassé, machine en veille)"
+
+
+def clore_runs_interrompus(conn: psycopg.Connection, suivi, maintenant: datetime) -> list[str]:
+    """Marque en échec les runs restés « en cours » depuis plus d'une heure.
+
+    Un run reste « en cours » quand sa tâche est tuée avant la fin (délai dépassé, machine en
+    veille, conteneur arrêté) : le code n'a pas pu le clore lui-même. Constaté le 01/12/2026.
+    """
+    with conn.transaction():
+        lignes = conn.execute(
+            """
+            UPDATE runs SET statut = 'echoue', fin = %s, erreur = %s
+            WHERE statut = 'en_cours' AND debut < %s
+            RETURNING run_id, mlflow_run_id
+            """,
+            (maintenant, ERREUR_INTERRUPTION, maintenant - INTERRUPTION_APRES),
+        ).fetchall()
+    for ligne in lignes:
+        if suivi is not None and ligne["mlflow_run_id"]:
+            try:
+                suivi.interrompre(ligne["mlflow_run_id"])
+            except Exception as e:  # le serveur MLflow ne doit pas empêcher le run du jour
+                evenement(
+                    logging.WARNING, "run_mlflow_non_clos", run_id=ligne["run_id"], erreur=repr(e)
+                )
+        evenement(logging.WARNING, "run_themes_interrompu", run_id=ligne["run_id"])
+    return [ligne["run_id"] for ligne in lignes]
+
+
 def lancer_run(
     conn: psycopg.Connection,
     config: dict,
@@ -123,6 +160,7 @@ def lancer_run(
     """Exécute et trace un run. Renvoie son résumé (run_id, métriques, thèmes)."""
     t0 = time.monotonic()
     maintenant = maintenant or datetime.now(UTC)
+    clore_runs_interrompus(conn, suivi, maintenant)
     fenetre = (maintenant - timedelta(hours=config["fenetre_heures"]), maintenant)
     run_id = maintenant.strftime("%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:6]
     articles = articles_de_la_fenetre(conn, *fenetre)
@@ -146,6 +184,12 @@ def lancer_run(
             run_id,
             {"gazette.run_id": run_id, "modele": encodeur.nom, "revision": encodeur.revision},
         )
+        # Enregistré tout de suite, pas seulement à la fin : si la tâche est tuée en cours de
+        # route, on sait quel run MLflow clore (cf. clore_runs_interrompus).
+        with conn.transaction():
+            conn.execute(
+                "UPDATE runs SET mlflow_run_id = %s WHERE run_id = %s", (mlflow_run_id, run_id)
+            )
         suivi.parametres(
             {
                 **_a_plat(config),

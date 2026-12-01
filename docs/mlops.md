@@ -95,39 +95,59 @@ de la tâche `regrouper` (une ligne JSON `run_themes_termine` avec le `run_id` e
   (probabilité 0,41 contre 0,82 à 1 pour les vrais membres). La probabilité est gardée dans
   `articles_themes` : ignorer les rattachements sous 0,5 est une piste à évaluer au TD 6.
 
+- **Run interrompu le 01/12** (`20261201T063235Z-51fbe3`) : le Mac était en veille à 6 h 40, le
+  run est parti à 7 h 32 ; au réveil, le réseau n'était pas encore là et le chargement du modèle
+  a insisté auprès de Hugging Face jusqu'à ce qu'Airflow arrête la tâche (délai dépassé). Le run
+  est resté `en_cours` dans `runs` et RUNNING sans artefacts dans MLflow (« No Artifacts
+  Recorded »). Trois corrections :
+  1. le modèle se charge **d'abord sans réseau** depuis le cache (`local_files_only`), et ne
+     télécharge que s'il n'est pas encore là ;
+  2. l'identifiant MLflow est enregistré dans `runs` **dès le début** du run, pas à la fin ;
+  3. chaque run commence par **clore les runs restés `en_cours` depuis plus d'une heure** :
+     `echoue` avec l'erreur « interrompu… » dans `runs`, FAILED dans MLflow
+     (`clore_runs_interrompus`, testé).
+  Le run suivant (`20261201T110815Z-b2db3d`) a réussi. Pour que le run de 6 h 40 parte à l'heure,
+  le Mac doit rester éveillé (`caffeinate -s`).
+
 ## Les thèmes du jour
 
-Produits par le run **`20261130T225520Z-2b5fbf`** (MLflow : `e23c79e814e34a06b05d02949eb1b46c`), sur les articles propres publiés du 29/11 23:55
-au 30/11 23:55 (heure de Paris) : **547 articles, 43 thèmes, 50 % de bruit, silhouette 0,354**.
+Produits par le run **`20261201T110815Z-b2db3d`** (MLflow : `9b51f39408504fd3ab22a5f66936f126`), sur les articles propres publiés du 30/11 12:08
+au 01/12 12:08 (heure de Paris) : **382 articles, 29 thèmes, 54 % de bruit, silhouette 0,340**.
 
 Les 15 plus grands :
 
 | # | Nom | Articles | Mots-clés |
 |---:|---|---:|---|
-| 1 | sarkozy · nicolas · appel | 36 | sarkozy, nicolas, appel, libyen, financement, condamne |
-| 2 | droite · espagne · legislatives | 35 | droite, espagne, legislatives, parti, extreme, sanchez |
-| 3 | fouilles · marion · wagon | 12 | fouilles, marion, wagon, disparition, lot-et-garonne, propriete |
-| 4 | championnat · nations · afrique | 11 | championnat, nations, afrique, sud, france, finale |
-| 5 | lisnard · presidentielle · david | 10 | lisnard, presidentielle, david, centre, candidats, gerard |
-| 6 | accord · melenchon · jean-luc | 9 | accord, melenchon, jean-luc, coalition, ecologistes, tondelier |
-| 7 | viols · catholique · agressions | 8 | viols, catholique, agressions, sexuelles, accuse, ecole |
-| 8 | prix · gaz · 1er | 6 | prix, gaz, 1er, smic, change, prime |
-| 9 | tsunami · seisme · magnitude | 6 | tsunami, seisme, magnitude, alerte, alaska, exercice |
-| 10 | greve · salaries · mobilisation | 6 | greve, salaries, mobilisation, millions, salaires, 1er |
-| 11 | israel · eisenkot · gadi | 6 | israel, eisenkot, gadi, gouvernement, benyamin, moyen-orient |
-| 12 | emilie · konig · reclusion | 6 | emilie, konig, reclusion, assises, criminelle, speciale |
-| 13 | sofia · bulgare · bulgares | 6 | sofia, bulgare, bulgares, meurtre, om-levski, tentatives |
-| 14 | bielle-biarrey · ailier · perone | 6 | bielle-biarrey, ailier, perone, louis, fracture, blessure |
-| 15 | nucleaires · coree · jong-un | 5 | nucleaires, coree, jong-un, kim, nord, rencontre |
+| 1 | sarkozy · nicolas · financement | 31 | sarkozy, nicolas, financement, libyen, appel, condamne |
+| 2 | fouilles · marion · wagon | 12 | fouilles, marion, wagon, disparition, cold, agen |
+| 3 | sanchez · pedro · legislatives | 11 | sanchez, pedro, legislatives, defaite, socialiste, espagne |
+| 4 | ukraine · guerre · russie | 9 | ukraine, guerre, russie, estonie, frontiere, moscou |
+| 5 | greve · mobilisation · salaries | 8 | greve, mobilisation, salaries, 1er, journee, salaires |
+| 6 | centre · gerard · larcher | 8 | centre, gerard, larcher, lisnard, david, philippe |
+| 7 | noel · annee · fin | 7 | noel, annee, fin, rouge, avent, fetes |
+| 8 | accord · melenchon · jean-luc | 7 | accord, melenchon, jean-luc, coalition, ecologistes, tondelier |
+| 9 | bielle-biarrey · louis · ailier | 7 | bielle-biarrey, louis, ailier, perone, fracture, afrique |
+| 10 | sofia · bulgare · violences | 6 | sofia, bulgare, violences, bulgares, meurtre, om-levski |
+| 11 | tsunami · littoral · risque | 5 | tsunami, littoral, risque, azur, exercice, alerte |
+| 12 | coupe · 32es · tirage | 5 | coupe, 32es, tirage, finale, adversaire, clubs |
+| 13 | extreme · droite · espagne | 5 | extreme, droite, espagne, pouvoir, vox, parti |
+| 14 | anthropic · innovation · developpement | 4 | anthropic, innovation, developpement, acceleration, industrie, modeles |
+| 15 | prix · augmenter · automatique | 4 | prix, augmenter, automatique, chute, consommation, gaz |
 
-**Historique des runs de ce soir** (dans `runs` et dans MLflow, même empreinte d'entrée
-`61f0409332cd`, c'est-à-dire les mêmes 547 articles) :
+À comparer avec la veille (run `20261130T225520Z-2b5fbf` : 547 articles, 43 thèmes, 50 % de bruit,
+silhouette 0,354) : les grands sujets se retrouvent (Sarkozy, Marion Wagon, grève, Mélenchon,
+Bielle-Biarrey), mais « droite · espagne » de la veille est **coupé en deux** aujourd'hui
+(Sánchez d'un côté, l'extrême droite espagnole de l'autre) : une observation pour le TD 6.
+
+**Historique des runs** (dans `runs` et dans MLflow) :
 
 | Run | Statut | Ce qu'il montre |
 |---|---|---|
-| 4 runs de 23 h 40 à 23 h 51 | échoué | Erreur de permission sur le cache du modèle : échecs bien tracés (FAILED, erreur gardée) |
+| 4 runs du 30/11, 23 h 40 à 23 h 51 | échoué | Erreur de permission sur le cache du modèle : échecs bien tracés (FAILED, erreur gardée) |
 | `20261130T225250Z-cfa869` | réussi | Premier run : 547 vecteurs calculés, 28 s. Mots-clés « lalaska », « dassises » : apostrophe typographique mal découpée |
-| `20261130T225520Z-2b5fbf` | réussi | Après correction du découpage : **mêmes 43 thèmes, même silhouette** (reproductible), 547 vecteurs lus dans le cache, 0,5 s ; mots-clés « alaska », « assises » |
+| `20261130T225520Z-2b5fbf` | réussi | Après correction du découpage : **mêmes 43 thèmes, même silhouette** (reproductible, même empreinte `61f0409332cd`), 547 vecteurs lus dans le cache, 0,5 s ; mots-clés « alaska », « assises » |
+| `20261201T063235Z-51fbe3` | échoué | Run du matin interrompu (veille, pas de réseau) ; clos après coup en « interrompu », FAILED dans MLflow |
+| `20261201T110815Z-b2db3d` | réussi | Après correction : modèle chargé sans réseau, 382 articles, 29 thèmes |
 
 ## Pour le TD 6 : qu'est-ce qu'un « bon » regroupement ?
 
