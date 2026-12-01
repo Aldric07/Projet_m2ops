@@ -48,7 +48,8 @@ dépendances.
    idempotent, et `sources.csv` fait foi : une source ajoutée, ou une URL corrigée, est prise en
    compte au passage suivant. Une resynchronisation ne réveille jamais une source en sommeil.
 2. **`collecter`** : `gazette collecter`, les sources actives une à une. Si une source vient d'être
-   mise en sommeil, la commande sort avec le code 1 : **la tâche passe au rouge**.
+   mise en sommeil, la commande sort avec le code 1 : **la tâche passe au rouge**. Même chose si
+   la machine n'a pas de réseau, mais alors aucune source n'est pénalisée ni endormie.
 3. **`nettoyer`** : `gazette nettoyer`, règles d'exclusion, `articles_propres` / `rejets`,
    métriques et rapport du jour (`rapports/`).
 4. **`controler`** : `gazette controler`, faits vérifiés sur les données, alerte par mail quand

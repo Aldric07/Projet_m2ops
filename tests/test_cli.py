@@ -71,3 +71,16 @@ def test_dates_affichees_en_heure_de_paris():
     assert _date(datetime(2026, 11, 30, 15, 14, tzinfo=UTC)) == "2026-11-30 16:14"  # hiver : +1 h
     assert _date(datetime(2026, 7, 14, 10, 0, tzinfo=UTC)) == "2026-07-14 12:00"  # été : +2 h
     assert _date(None) == "jamais"
+
+
+def test_collecter_sans_reseau_finit_en_erreur_sans_endormir(
+    conn, url_bdd, ajouter_source, tmp_path, capsys
+):
+    ajouter_source("Injoignable", "http://nexiste-pas.invalid/rss")  # seul hôte : ne se résout pas
+
+    codes = [lancer(url_bdd, tmp_path, "collecter") for _ in range(4)]
+
+    assert codes == [1, 1, 1, 1]
+    assert "pas de réseau" in capsys.readouterr().err
+    etat = conn.execute("SELECT actif, echecs_consecutifs FROM sources").fetchone()
+    assert (etat["actif"], etat["echecs_consecutifs"]) == (True, 0)
