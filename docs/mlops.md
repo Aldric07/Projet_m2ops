@@ -263,8 +263,22 @@ l'actuelle (c'est le test demandé). Pour viser une version précise :
 `gazette modele promouvoir v1 --par Kevin`. Le run suivant utilise la version remise en service ;
 pour l'appliquer tout de suite : `docker compose exec airflow airflow dags trigger themes_du_jour`.
 
-Testé automatiquement (`test_retour_arriere_puis_retour_a_l_actuelle`). **Exécution réelle** :
-à noter ici dès qu'une v2 existe (il faut deux versions pour revenir en arrière).
+Testé automatiquement (`test_retour_arriere_puis_retour_a_l_actuelle`), et **exécuté pour de
+vrai le 01/12/2026**, juste après la promotion de la v2 : retour à la v1, vérification avec
+`gazette modele en-service` (v1, `min_samples: 2`, `par_qui: Kevin`), puis retour à la v2.
+La trace dans le registre (`gazette modele etat`) :
+
+```
+version  statut      promue le (Paris) par                        run / commit
+v1       archivee    2026-12-01 16:56  Kevin                      20261201T110815Z-b2db3d / 02c6bb6
+v2       production  2026-12-01 16:56  Kevin                      20261201T155450Z-b6884a / 7238996
+
+dernières promotions :
+  2026-12-01 16:56  retour_arriere  v2    (avant : v1)  par Kevin  retour à la v2 après le test
+  2026-12-01 16:56  retour_arriere  v1    (avant : v2)  par Kevin  test du retour arrière
+  2026-12-01 16:54  promotion       v2    (avant : v1)  par pipeline (merge sur main)  run 20261201T155450Z-b6884a : accepte
+  2026-12-01 16:06  initialisation  v1    (avant : -)  par initialisation  paramètres de config/clustering.yaml au TD 5
+```
 
 ### Premier run évalué (01/12, 16 h 06)
 
@@ -281,6 +295,10 @@ dans `data/evaluation/reference.json.gz`, retrouve exactement les mêmes métriq
 |---:|---|---:|---:|---:|---:|
 | 2 (v1) | accepté | 59 | 3,6 % | 42,4 % | 0,351 |
 | **3 (v2)** | **accepté** | **45** | 3,5 % | 53,8 % | **0,412** |
+
+**Promue sans geste manuel** : PR #13 mergée, puis run `20261201T155450Z-b6884a` (01/12,
+16 h 54) avec la v2 candidate : **accepté**, 664 articles, 43 thèmes, 54 % de bruit,
+**silhouette 0,432** ; la v2 est passée en production, la v1 en `archivee`.
 
 Ce qu'on attend : des thèmes plus denses (silhouette + 0,06), moins de petits thèmes fragiles
 (59 → 45), au prix de 11 points de bruit en plus, qui reste sous le seuil de dérive (65 %). À
