@@ -272,6 +272,21 @@ Run **`20261201T150617Z-de8e2b`**, version **v1** : 674 articles, 58 thèmes, 42
 silhouette 0,348, plus gros thème 3,7 % → **accepté**. La CI, sur les mêmes articles figés
 dans `data/evaluation/reference.json.gz`, retrouve exactement les mêmes métriques.
 
+### Première promotion : `min_samples` 2 → 3 (v2)
+
+Évaluation des deux réglages sur les mêmes données de référence (run `20261201T150617Z-de8e2b`,
+684 articles, figées le 01/12 à 16 h 48) :
+
+| `min_samples` | Verdict | Thèmes | Plus gros thème | Bruit | Silhouette |
+|---:|---|---:|---:|---:|---:|
+| 2 (v1) | accepté | 59 | 3,6 % | 42,4 % | 0,351 |
+| **3 (v2)** | **accepté** | **45** | 3,5 % | 53,8 % | **0,412** |
+
+Ce qu'on attend : des thèmes plus denses (silhouette + 0,06), moins de petits thèmes fragiles
+(59 → 45), au prix de 11 points de bruit en plus, qui reste sous le seuil de dérive (65 %). À
+la relecture, les législatives espagnoles ne forment plus qu'un seul thème dans les plus
+grands (« espagne · legislatives · droite »), alors qu'elles étaient coupées en deux le 01/12.
+
 ## Pour le TD 6 : qu'est-ce qu'un « bon » regroupement ?
 
 À relire à la main sur deux journées : ce qui est bon, ce qui est absurde, une hypothèse sur
