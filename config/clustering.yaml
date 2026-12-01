@@ -1,0 +1,31 @@
+# Paramètres du regroupement par thèmes (TD 5). Chaque run copie ce fichier dans ses
+# paramètres tracés (MLflow + table `runs`) : on sait toujours avec quoi un thème a été produit.
+# Modifier un paramètre = un nouveau run comparable aux précédents (cf. docs/mlops.md).
+
+# Fenêtre de données : les articles propres publiés dans les dernières 24 h.
+fenetre_heures: 24
+
+embeddings:
+  # Modèle multilingue léger (384 dimensions), sur CPU, licence Apache 2.0.
+  modele: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+  # Révision Hugging Face épinglée : le même texte donne toujours le même vecteur.
+  revision: e8f8c211226b894fcb81acc59f3b34ba3efd5f42
+  # Texte vectorisé : titre, puis extrait.
+  texte: titre_et_resume
+  taille_lot: 64
+
+regroupement:
+  algorithme: hdbscan
+  # Un thème rassemble au moins 3 articles ; en dessous, ce n'est pas « un thème du jour ».
+  min_cluster_size: 3
+  # Robustesse au bruit : plus grand = plus d'articles classés comme bruit.
+  min_samples: 2
+  # Vecteurs normalisés : la distance euclidienne ordonne comme le cosinus.
+  metric: euclidean
+  cluster_selection_method: eom
+
+nommage:
+  methode: ctfidf
+  # Nombre de mots-clés gardés par thème ; le nom du thème = les 3 premiers.
+  nb_mots_cles: 6
+  nb_mots_nom: 3
