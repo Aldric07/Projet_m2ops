@@ -19,7 +19,8 @@ regroupement:
   # Un thème rassemble au moins 3 articles ; en dessous, ce n'est pas « un thème du jour ».
   min_cluster_size: 3
   # Robustesse au bruit : plus grand = plus d'articles classés comme bruit.
-  min_samples: 2
+  # 2 → 3 (TD 6) : des thèmes plus denses, moins de rattachements faibles (cf. docs/mlops.md).
+  min_samples: 3
   # Vecteurs normalisés : la distance euclidienne ordonne comme le cosinus.
   metric: euclidean
   cluster_selection_method: eom
