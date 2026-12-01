@@ -11,6 +11,10 @@ dependencies = ["feedparser>=6.0,<7", "psycopg[binary]>=3.2,<4", "tzdata>=2024.1
 
 [project.optional-dependencies]
 dev = ["pytest>=8,<9", "ruff>=0.6,<1"]
+# Regroupement par thèmes et traçage des runs (TD 5). Léger : installé aussi en CI.
+themes = ["numpy>=2,<3", "scikit-learn>=1.9,<2", "PyYAML>=6,<7", "mlflow-skinny>=3.18,<4"]
+# Le modèle d'embeddings (PyTorch) : lourd, installé seulement dans l'image Airflow et en local.
+embeddings = ["sentence-transformers>=6.3,<7"]
 
 [project.scripts]
 gazette = "gazette.cli:main"

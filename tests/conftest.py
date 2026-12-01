@@ -51,7 +51,10 @@ def url_bdd() -> str:
 def conn(url_bdd):
     """Une connexion à la base de test, tables vidées avant chaque test."""
     with db.connecter(url_bdd) as c:
-        c.execute("TRUNCATE collectes, articles_propres, rejets, controles, metriques, sources")
+        c.execute(
+            "TRUNCATE collectes, articles_themes, themes, runs, embeddings, articles_propres,"
+            " rejets, controles, metriques, sources"
+        )
         yield c
 
 

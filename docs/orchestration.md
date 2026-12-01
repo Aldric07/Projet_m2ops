@@ -110,3 +110,10 @@ le retour de l'éditeur), puis réveiller la source avec `sources reactiver`.
   sommeil) ; après correction et `sources reactiver`, de nouveau vert.
 - Un défaut trouvé pendant cet essai : `sources.csv` monté seul dans le conteneur perdait le lien
   dès que le fichier était modifié (`FileNotFoundError`). Corrigé en montant le dossier du projet.
+
+## Le DAG `themes_du_jour` (TD 5)
+
+Chaque jour à **6 h 40** : `nettoyer` puis `regrouper` (thèmes des dernières 24 h, run tracé dans
+la table `runs` et dans MLflow). Décalé de la collecte de 6 h 30 pour ne pas nettoyer en même
+temps qu'elle ; une relance après 5 min (le premier lancement télécharge le modèle). Détails :
+[mlops.md](mlops.md).

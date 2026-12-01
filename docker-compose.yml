@@ -67,6 +67,31 @@ services:
       postgres:
         condition: service_healthy
 
+  # Suivi des runs de regroupement (TD 5) : serveur MLflow, image officielle, dans son conteneur.
+  # Base SQLite et artefacts dans le volume `mlflow`. Interface : http://localhost:5001.
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v3.18.0
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      - --backend-store-uri=sqlite:////mlflow/mlflow.db
+      - --artifacts-destination=/mlflow/artefacts
+      - --serve-artifacts
+      # Noms d'hôte acceptés (protection DNS rebinding de MLflow 3) : Airflow et le navigateur.
+      - --allowed-hosts=mlflow,mlflow:5000,localhost,localhost:5001,127.0.0.1,127.0.0.1:5001
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MLFLOW_PORT:-5001}:5000"  # 5000 est pris par AirPlay sur macOS
+    volumes:
+      - mlflow:/mlflow
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
   # Orchestration : Airflow dans un conteneur dédié. Le DAG dags/collecte_flux.py lance
   # `gazette init` puis `gazette collecter` toutes les 30 minutes, sans que personne n'appuie.
   # `standalone` lance tous les composants (planificateur, interface, DAG) dans ce seul
@@ -107,7 +132,15 @@ services:
       ALERTE_SMTP_MOT_DE_PASSE: ${ALERTE_SMTP_MOT_DE_PASSE:-}
       ALERTE_WEBHOOK_URL: ${ALERTE_WEBHOOK_URL:-}
       GAZETTE_SOURCES_CSV: /opt/gazette/projet/sources.csv
+      # Regroupement par thèmes (TD 5)
+      GAZETTE_CONFIG_CLUSTERING: /opt/gazette/projet/config/clustering.yaml
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      MLFLOW_DISABLE_AGENT_HINT: "1"
+      HF_HOME: /opt/airflow/modeles               # modèle téléchargé une fois, gardé dans le volume
+      GAZETTE_CACHE_MODELES: /opt/airflow/modeles
+      TOKENIZERS_PARALLELISM: "false"
     volumes:
+      - modeles:/opt/airflow/modeles
       - ./articles_bruts:/opt/airflow/articles_bruts
       - ./rapports:/opt/airflow/rapports
       # Le dossier du projet, et non le seul fichier sources.csv : un fichier monté seul perd
@@ -119,6 +152,8 @@ services:
         condition: service_completed_successfully
       migrate:
         condition: service_completed_successfully
+      mlflow:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/v2/monitor/health"]
       interval: 15s
@@ -129,4 +164,5 @@ services:
 volumes:
   pgdata:
   airflow-logs:
-  
+  modeles:
+  mlflow:

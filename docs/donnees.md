@@ -135,6 +135,20 @@ Migration : `005_controles.sql`. Écrites après chaque passage.
   `nettoyage_rejets` (étiquette `regle`), `nettoyage_entres_source` et `nettoyage_rejets_source`
   (étiquette `source`), `controle_<fait>` (étiquette `ok`). Lues par la supervision au TD 8.
 
+## Tables du regroupement par thèmes (TD 5)
+
+Migration : `006_themes.sql`. Détails et requêtes : [mlops.md](mlops.md).
+
+| Table | Une ligne par… | Colonnes clés |
+|---|---|---|
+| `embeddings` | article et version de modèle | `article_id`, `modele`, `revision`, `vecteur` (384 réels), `calcule_le` |
+| `runs` | exécution du regroupement | `run_id`, `mlflow_run_id`, `statut`, fenêtre, `nb_articles`, `hash_entree`, `modele`, `revision`, `parametres`, `metriques`, `artefacts`, `erreur` |
+| `themes` | thème produit par un run | `run_id`, `numero` (1 = le plus gros), `nom`, `mots_cles`, `taille` |
+| `articles_themes` | article d'un run | `run_id`, `article_id`, `theme_id` (vide = bruit), `probabilite` |
+
+La vue **`themes_du_jour`** donne les thèmes du dernier run réussi. Les anciennes tables `themes`
+et `article_theme` de la migration 001, jamais remplies, sont remplacées par la migration 006.
+
 ## Tables prévues
 
 `articles`, `editions`, `themes` et `article_theme` (migration `001_schema_initial.sql`) viennent de
@@ -237,6 +251,8 @@ suivent dans le même passage. Une édition ne contient que des articles publié
 | `articles_propres` | **1 an** | supprimés |
 | Éditions (TD 5 et suivants) | **1 mois** en ligne | déplacées vers un stockage froid (archive compressée), puis supprimées à 1 an |
 | `controles`, `metriques`, `collectes` | **1 an** | supprimés |
+| `runs`, `themes`, `articles_themes` | **1 an** | supprimés ; les runs restent aussi dans MLflow |
+| `embeddings` | tant que l'article propre existe | supprimés avec lui (clé étrangère) |
 | Rapports de qualité (`rapports/`) | **1 an** | supprimés |
 
 La purge sera automatisée par une tâche Airflow quotidienne (prévue avec la mise en production).
