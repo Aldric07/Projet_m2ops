@@ -1,0 +1,26 @@
+# Évaluation automatique de chaque run de regroupement (TD 6), et règle de dérive.
+# Seuils choisis par l'équipe d'après les runs du 30/11 et du 01/12 (cf. docs/mlops.md) :
+#   547 et 382 articles, 43 et 29 thèmes, 50 % et 54 % de bruit, silhouette 0,354 et 0,340,
+#   plus gros thème 6,6 % et 8,1 % des articles.
+# Changer un seuil, c'est une PR, comme pour config/clustering.yaml.
+
+# Seuils durs : un seul franchi, le run est « recalé » et ne publie pas ses thèmes.
+seuils:
+  nb_articles_min: 100            # moins : une journée trop maigre pour en tirer des thèmes
+  silhouette_min: 0.20            # nos runs : 0,34-0,35 ; sous 0,20, les thèmes se mélangent
+  part_bruit_max: 0.75            # « pas 80 % de bruit » ; nos runs : ~50 %
+  nb_themes_min: 8                # moins : la revue de presse n'a plus de sens
+  part_plus_gros_theme_max: 0.20  # « pas un seul thème géant » ; nos runs : 7-8 %
+
+# Dérive : la presse change chaque jour, les métriques bougent. Un seuil de dérive franchi
+# `jours_consecutifs` jours de suite donne le verdict « revue » : les thèmes sont publiés,
+# mais quelqu'un doit regarder (paramètres à revoir, modèle à changer).
+derive:
+  jours_consecutifs: 2
+  silhouette_min: 0.28
+  part_bruit_max: 0.65
+  nb_themes_min: 15
+
+# Relecture humaine : nombre d'articles tirés au hasard dans les thèmes du run (gazette relire).
+relecture:
+  taille_echantillon: 10

@@ -55,6 +55,25 @@ jobs:
       - run: pip install -e ".[dev,themes]"
       - run: pytest -q -rs
 
+      # TD 6 : les paramètres du dépôt (config/clustering.yaml) sont évalués sur les données
+      # de référence (le dernier run publié, figé dans data/evaluation/). Recalés : la CI est
+      # rouge et la PR ne peut pas être mergée, donc pas promue. Résultat dans « Summary ».
+      - name: Évaluation des paramètres sur les données de référence
+        run: gazette evaluer --reference data/evaluation/reference.json.gz
+
+      # Une PR qui change les paramètres doit être évaluée sur les données d'hier : elle doit
+      # donc aussi rafraîchir la référence (`gazette reference exporter`, cf. docs/mlops.md).
+      - name: Référence rafraîchie quand les paramètres changent
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth=1 origin "$GITHUB_BASE_REF"
+          modifies=$(git diff --name-only "origin/$GITHUB_BASE_REF" HEAD)
+          if echo "$modifies" | grep -qx 'config/clustering.yaml' \
+             && ! echo "$modifies" | grep -qx 'data/evaluation/reference.json.gz'; then
+            echo "::error::config/clustering.yaml modifié sans rafraîchir data/evaluation/reference.json.gz"
+            exit 1
+          fi
+
   build:
     # L'image n'est construite que si le lint et les tests passent.
     needs: [lint, test]

@@ -1,4 +1,9 @@
-# MLOps : regroupement par thèmes (TD 5)
+# MLOps : regroupement par thèmes (TD 5 et TD 6)
+
+> **TD 6** : chaque run est **évalué** (seuils, dérive), un **registre** dit quelle version
+> tourne, un changement de paramètres est **promu par la CI**, et un **retour arrière** se fait
+> en une commande. Voir [plus bas](#td-6--évaluer-versionner-déployer) et la
+> [fiche modèle](fiche-modele.md).
 
 Chaque matin, le pipeline prend les articles propres des **dernières 24 h**, les transforme en
 vecteurs, les **regroupe** en thèmes, **nomme** chaque thème et range le tout en base. Chaque
@@ -38,9 +43,10 @@ Pas de fine-tuning : le modèle est utilisé tel quel.
 ## Les paramètres
 
 Tous dans [`config/clustering.yaml`](../config/clustering.yaml) (fenêtre, modèle et révision,
-HDBSCAN, nommage). Chaque run copie ce fichier dans ses paramètres tracés. **Changer un paramètre,
-c'est modifier ce fichier** (dans une PR) : le run suivant le trace, et on peut le comparer aux
-précédents dans MLflow.
+HDBSCAN, nommage). Depuis le TD 6, le pipeline ne lit plus ce fichier directement : il lit les
+paramètres de la **version en service** du registre (`versions_modele`). Changer un paramètre,
+c'est une PR qui modifie ce fichier ; le circuit de promotion est décrit
+[plus bas](#le-circuit-de-promotion-par-la-ci).
 
 Pourquoi HDBSCAN plutôt que k-means ou le regroupement hiérarchique : voir la comparaison sur les
 vrais articles dans [`regroupements-comparaison.md`](regroupements-comparaison.md).
@@ -148,6 +154,123 @@ Bielle-Biarrey), mais « droite · espagne » de la veille est **coupé en deux*
 | `20261130T225520Z-2b5fbf` | réussi | Après correction du découpage : **mêmes 43 thèmes, même silhouette** (reproductible, même empreinte `61f0409332cd`), 547 vecteurs lus dans le cache, 0,5 s ; mots-clés « alaska », « assises » |
 | `20261201T063235Z-51fbe3` | échoué | Run du matin interrompu (veille, pas de réseau) ; clos après coup en « interrompu », FAILED dans MLflow |
 | `20261201T110815Z-b2db3d` | réussi | Après correction : modèle chargé sans réseau, 382 articles, 29 thèmes |
+
+## TD 6 : évaluer, versionner, déployer
+
+```
+nettoyer ─► regrouper ─► evaluer            (DAG themes_du_jour, chaque jour à 6 h 40)
+              │             │
+              │             ├─ accepté / revue : thèmes publiés (vue themes_du_jour)
+              │             └─ recalé : thèmes retirés, ceux d'hier restent ; tâche rouge
+              └─ paramètres de la version en service (ou d'une candidate, cf. promotion)
+```
+
+### L'évaluation automatique
+
+Les seuils sont dans [`config/evaluation.yaml`](../config/evaluation.yaml), choisis par l'équipe
+d'après les premiers runs (30/11 et 01/12). La tâche `evaluer` (`gazette evaluer`) les applique
+au run qui vient de tourner et enregistre sur lui un **verdict** et ses **raisons**
+(`runs.verdict`, `runs.raisons`, et un tag `verdict` dans MLflow) :
+
+| Verdict | Quand | Effet |
+|---|---|---|
+| `accepte` | Aucun seuil franchi | Thèmes publiés |
+| `revue` | Un seuil de **dérive** franchi **2 jours de suite** (comparé au dernier run réussi de chacun des jours précédents, heure de Paris) | Thèmes publiés, mais quelqu'un doit regarder : paramètres à revoir, modèle à changer |
+| `recale` | Un **seuil dur** franchi : moins de 100 articles, silhouette < 0,20, bruit > 75 %, moins de 8 thèmes, un thème > 20 % des articles | Thèmes du run **retirés de la base** (ils restent dans les artefacts MLflow) ; les thèmes du jour ne changent pas ; la tâche échoue, sans relance |
+
+Pourquoi deux niveaux : la presse change chaque jour et les métriques bougent ; un jour creux
+ne doit pas déclencher une revue, mais deux jours de suite hors de l'habitude, si.
+
+**La relecture humaine** : `gazette relire --par Prénom` tire 10 articles au hasard dans les
+thèmes du jour, montre leur thème et trois voisins, et demande « bien placé ? » (o / n / passer,
+avec un commentaire). Chaque réponse est gardée dans la table `relectures` (qui, quand) ; la
+part d'articles bien placés est ajoutée aux métriques du run (`relecture_bien_places`) et dans
+MLflow.
+
+```bash
+docker compose exec airflow gazette relire --par Kevin
+```
+
+### Le registre de versions
+
+Table **`versions_modele`** : une version = un jeu complet de paramètres (tout
+`clustering.yaml`, modèle et révision compris), identifié par son empreinte SHA-256.
+
+| Statut | Sens |
+|---|---|
+| `production` | Celle qui tourne. **Une seule** à la fois (index unique) |
+| `candidat` | Nouveaux paramètres en cours d'évaluation |
+| `archivee` | A tourné, remplacée |
+| `recalee` | Candidate qui n'a pas passé les seuils |
+
+Chaque changement de version en service est une ligne de **`promotions`** : action
+(`initialisation`, `promotion`, `retour_arriere`, `recalage`), version, version précédente,
+**qui**, quand, motif. Chaque run porte la version qu'il a utilisée (`runs.version`).
+
+**« Quelle version tourne ce matin, et avec quels paramètres ? »** en une requête :
+
+```sql
+SELECT version, promue_le, par_qui, parametres FROM version_en_service;
+```
+
+ou `docker compose exec airflow gazette modele en-service` ; tout le registre et l'historique :
+`gazette modele etat`.
+
+La **v1** a été créée automatiquement au premier run du TD 6 (01/12) avec les paramètres du
+TD 5, et rattachée au run `20261201T110815Z-b2db3d` qui les avait produits.
+
+### Le circuit de promotion par la CI
+
+Changer un paramètre, c'est **une PR**, jamais un geste à la main sur la machine :
+
+1. Modifier `config/clustering.yaml` sur une branche.
+2. Rafraîchir les **données d'hier** pour la CI (la CI n'a pas accès à notre base) :
+   ```bash
+   docker compose exec airflow gazette reference exporter --sortie /tmp/reference.json.gz
+   docker compose cp airflow:/tmp/reference.json.gz data/evaluation/reference.json.gz
+   ```
+   Le fichier contient les articles du dernier run publié : id, source, titre et **vecteur**
+   (pas les extraits : le dépôt est public). La CI refuse une PR qui change `clustering.yaml`
+   sans rafraîchir ce fichier.
+3. **La CI** (`test`, étape « Évaluation des paramètres ») regroupe ces vecteurs avec les
+   paramètres de la PR et applique les seuils durs : métriques et verdict dans l'onglet
+   *Summary* de la CI. **Recalé = CI rouge = merge impossible.**
+4. **Le merge promeut** : au run suivant (6 h 40, ou `airflow dags trigger themes_du_jour`), le
+   pipeline voit sur `main` des paramètres jamais vus et crée une version **candidate**
+   (avec le commit). Le run l'utilise ; acceptée par `evaluer`, elle est **promue**
+   (`par_qui = pipeline (merge sur main)`), l'ancienne passe en `archivee`. Recalée, elle est
+   marquée `recalee` et la production ne bouge pas.
+
+Garde-fous :
+- **seule la branche `main` promeut** : le pipeline lit `.git` dans le dépôt monté ; si la
+  machine est sur une autre branche, les paramètres modifiés sont ignorés (une PR non mergée
+  n'est jamais mise en service) ;
+- **des paramètres déjà connus ne sont jamais repromus automatiquement** : après un retour
+  arrière, la config de `main` (= la version retirée) ne revient pas le lendemain ;
+- changer de **modèle** d'embeddings : la référence doit être exportée avec le nouveau modèle
+  (l'étape 2 le fait : elle calcule les vecteurs manquants), sinon la CI le signale.
+
+### Le retour arrière
+
+Une commande, tracée dans `promotions` :
+
+```bash
+docker compose exec airflow gazette modele retour-arriere --par Kevin --motif "pourquoi"
+```
+
+Elle remet en service la version qui tournait **juste avant** l'actuelle ; la relancer revient à
+l'actuelle (c'est le test demandé). Pour viser une version précise :
+`gazette modele promouvoir v1 --par Kevin`. Le run suivant utilise la version remise en service ;
+pour l'appliquer tout de suite : `docker compose exec airflow airflow dags trigger themes_du_jour`.
+
+Testé automatiquement (`test_retour_arriere_puis_retour_a_l_actuelle`). **Exécution réelle** :
+à noter ici dès qu'une v2 existe (il faut deux versions pour revenir en arrière).
+
+### Premier run évalué (01/12, 16 h 06)
+
+Run **`20261201T150617Z-de8e2b`**, version **v1** : 674 articles, 58 thèmes, 42 % de bruit,
+silhouette 0,348, plus gros thème 3,7 % → **accepté**. La CI, sur les mêmes articles figés
+dans `data/evaluation/reference.json.gz`, retrouve exactement les mêmes métriques.
 
 ## Pour le TD 6 : qu'est-ce qu'un « bon » regroupement ?
 

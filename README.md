@@ -62,7 +62,7 @@ Règles, contrôles et ajustements : [docs/qualite.md](docs/qualite.md). Pour l'
 
 ## Thèmes du jour (TD 5)
 
-Chaque matin à 6 h 40, le DAG Airflow **`themes_du_jour`** regroupe les articles propres des dernières 24 h : embeddings multilingues (modèle et révision épinglés), **HDBSCAN**, nommage par mots-clés (c-TF-IDF). Les thèmes vont dans les tables `themes` et `articles_themes`, et **chaque run est tracé** dans la table `runs` et dans **MLflow** : **http://localhost:5001**. Paramètres : [config/clustering.yaml](config/clustering.yaml). Modèle, runs et où regarder : [docs/mlops.md](docs/mlops.md).
+Chaque matin à 6 h 40, le DAG Airflow **`themes_du_jour`** regroupe les articles propres des dernières 24 h : embeddings multilingues (modèle et révision épinglés), **HDBSCAN**, nommage par mots-clés (c-TF-IDF). Les thèmes vont dans les tables `themes` et `articles_themes`, et **chaque run est tracé** dans la table `runs` et dans **MLflow** : **http://localhost:5001**. Paramètres : [config/clustering.yaml](config/clustering.yaml). Modèle, runs et où regarder : [docs/mlops.md](docs/mlops.md). Depuis le TD 6, chaque run est **évalué** ([config/evaluation.yaml](config/evaluation.yaml)), la version en service vient du **registre** `versions_modele`, et un changement de paramètres passe par la CI ; fiche modèle : [docs/fiche-modele.md](docs/fiche-modele.md).
 
 ```bash
 docker compose exec airflow airflow dags trigger themes_du_jour     # un run tout de suite
@@ -94,6 +94,11 @@ La commande `gazette` (installée avec le paquet, et point d'entrée de l'image 
 | `gazette nettoyer` | Items bruts → `articles_propres` / `rejets`, métriques, rapport du jour |
 | `gazette controler` | Contrôles de qualité, métriques, alerte ; code de sortie 1 si un fait est faux |
 | `gazette regrouper` | Thèmes des dernières 24 h, run tracé (table `runs` et MLflow) |
+| `gazette evaluer` | Verdict du dernier run (seuils, dérive) : thèmes publiés ou retirés, version candidate promue ou recalée |
+| `gazette modele etat` / `en-service` | Registre des versions, version qui tourne |
+| `gazette modele retour-arriere --par QUI` | Remet en service la version précédente (tracé) |
+| `gazette relire --par QUI` | Relecture humaine de 10 articles du jour, gardée en base |
+| `gazette reference exporter` | Fige les données du dernier run pour l'évaluation en CI |
 
 L'adresse de la base vient de la variable `DATABASE_URL`, le dossier des items de `ARTICLES_BRUTS`. Le détail des tables et des items est dans [docs/donnees.md](docs/donnees.md).
 

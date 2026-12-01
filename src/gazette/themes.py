@@ -11,6 +11,10 @@ Un run :
    affectations). Deux endroits : la table `runs` (on sait en SQL quel run a produit les thèmes
    en base) et MLflow (interface, comparaison des runs, artefacts).
 Un run qui échoue est marqué `echoue` dans les deux, avec l'erreur.
+
+Depuis le TD 6, un run réussi n'est pas publié tout de suite : ses thèmes n'apparaissent dans
+la vue `themes_du_jour` qu'une fois le run évalué et non recalé (`evaluer_run`, tâche
+`evaluer` du DAG). Le run porte aussi la version du registre utilisée (`runs.version`).
 """
 
 from __future__ import annotations
@@ -27,7 +31,9 @@ from datetime import UTC, datetime, timedelta
 
 import psycopg
 
+from gazette import registre
 from gazette.embeddings import articles_de_la_fenetre, texte_article, vectoriser
+from gazette.evaluation import evaluer, part_plus_gros_theme
 from gazette.journal import evenement
 from gazette.regroupement import BRUIT, metriques, nommer, regrouper
 
@@ -79,6 +85,19 @@ class SuiviMLflow:
 
     def artefact_texte(self, texte: str, nom: str) -> None:
         self.mlflow.log_text(texte, nom)
+
+    def etiqueter(self, mlflow_run_id: str, tags: dict) -> None:
+        """Ajoute des tags à un run déjà terminé (le verdict, posé par l'évaluation)."""
+        from mlflow.tracking import MlflowClient
+
+        client = MlflowClient()
+        for cle, valeur in tags.items():
+            client.set_tag(mlflow_run_id, cle, str(valeur)[:5000])
+
+    def metrique_apres_coup(self, mlflow_run_id: str, nom: str, valeur: float) -> None:
+        from mlflow.tracking import MlflowClient
+
+        MlflowClient().log_metric(mlflow_run_id, nom, valeur)
 
     def interrompre(self, mlflow_run_id: str) -> None:
         """Clôt en FAILED un run MLflow resté ouvert (tâche arrêtée avant la fin)."""
@@ -156,8 +175,13 @@ def lancer_run(
     encodeur,
     suivi=None,
     maintenant: datetime | None = None,
+    version: str | None = None,
 ) -> dict:
-    """Exécute et trace un run. Renvoie son résumé (run_id, métriques, thèmes)."""
+    """Exécute et trace un run. Renvoie son résumé (run_id, métriques, thèmes).
+
+    `version` : la version du registre dont viennent les paramètres (`config`).
+    Les thèmes sont écrits, mais publiés seulement après l'évaluation (`evaluer_run`).
+    """
     t0 = time.monotonic()
     maintenant = maintenant or datetime.now(UTC)
     clore_runs_interrompus(conn, suivi, maintenant)
@@ -171,18 +195,23 @@ def lancer_run(
         conn.execute(
             """
             INSERT INTO runs (run_id, debut, statut, fenetre_debut, fenetre_fin, nb_articles,
-                hash_entree, modele, revision, parametres)
-            VALUES (%s, %s, 'en_cours', %s, %s, %s, %s, %s, %s, %s)
+                hash_entree, modele, revision, parametres, version)
+            VALUES (%s, %s, 'en_cours', %s, %s, %s, %s, %s, %s, %s, %s)
             """,
             (run_id, maintenant, *fenetre, len(articles), empreinte, encodeur.nom,
-             encodeur.revision, json.dumps(config)),
+             encodeur.revision, json.dumps(config), version),
         )  # fmt: skip
 
     mlflow_run_id = None
     if suivi is not None:
         mlflow_run_id = suivi.demarrer(
             run_id,
-            {"gazette.run_id": run_id, "modele": encodeur.nom, "revision": encodeur.revision},
+            {
+                "gazette.run_id": run_id,
+                "modele": encodeur.nom,
+                "revision": encodeur.revision,
+                "version": version or "hors registre",
+            },  # fmt: skip
         )
         # Enregistré tout de suite, pas seulement à la fin : si la tâche est tuée en cours de
         # route, on sait quel run MLflow clore (cf. clore_runs_interrompus).
@@ -221,6 +250,7 @@ def lancer_run(
             "embeddings_en_cache": vecteurs.en_cache,
             "duree_s": round(time.monotonic() - t0, 2),
         }
+        mesures["part_plus_gros_theme"] = round(part_plus_gros_theme(mesures), 4)
         artefacts = _artefacts(articles, etiquettes, probabilites, noms, numeros, nb_mots_nom)
 
         with conn.transaction():
@@ -278,6 +308,7 @@ def lancer_run(
     resume = {
         "run_id": run_id,
         "mlflow_run_id": mlflow_run_id,
+        "version": version,
         "metriques": mesures,
         "themes": [
             {"numero": numeros[t], "nom": " · ".join(noms[t][:3]), "taille": tailles[t]}
@@ -285,4 +316,85 @@ def lancer_run(
         ],
     }
     evenement(logging.INFO, "run_themes_termine", **{k: resume[k] for k in ("run_id", "metriques")})
+    return resume
+
+
+def run_a_evaluer(conn: psycopg.Connection) -> str | None:
+    """Le dernier run réussi pas encore évalué."""
+    ligne = conn.execute(
+        "SELECT run_id FROM runs WHERE statut = 'reussi' AND verdict IS NULL"
+        " ORDER BY debut DESC LIMIT 1"
+    ).fetchone()
+    return ligne["run_id"] if ligne else None
+
+
+def evaluer_run(
+    conn: psycopg.Connection,
+    run_id: str,
+    config_evaluation: dict,
+    suivi=None,
+    maintenant: datetime | None = None,
+) -> dict:
+    """Évalue un run réussi : verdict enregistré, thèmes publiés ou retirés, registre à jour.
+
+    - accepté ou revue : les thèmes du run deviennent les thèmes du jour ; si le run évaluait
+      une version candidate, elle est promue en production ;
+    - recalé : les thèmes du run sont retirés de la base (ils restent dans les artefacts
+      MLflow, themes.json et affectations.csv) et les thèmes du jour ne changent pas ; une
+      version candidate est marquée « recalee ».
+    """
+    maintenant = maintenant or datetime.now(UTC)
+    run = conn.execute("SELECT * FROM runs WHERE run_id = %s", (run_id,)).fetchone()
+    if run is None or run["statut"] != "reussi":
+        raise ValueError(f"run {run_id} introuvable ou pas réussi")
+
+    resultat = evaluer(conn, run["metriques"], config_evaluation, run["debut"], run_id)
+    with conn.transaction():
+        conn.execute(
+            "UPDATE runs SET verdict = %s, raisons = %s, evalue_le = %s WHERE run_id = %s",
+            (resultat.verdict, json.dumps(resultat.raisons, ensure_ascii=False), maintenant,
+             run_id),
+        )  # fmt: skip
+        if not resultat.publie:
+            conn.execute("DELETE FROM articles_themes WHERE run_id = %s", (run_id,))
+            conn.execute("DELETE FROM themes WHERE run_id = %s", (run_id,))
+
+    version = None
+    if run["version"]:
+        version = conn.execute(
+            "SELECT * FROM versions_modele WHERE version = %s", (run["version"],)
+        ).fetchone()
+    promotion = None
+    if version is not None and version["statut"] == "candidat":
+        motif = f"run {run_id} : {resultat.verdict}"
+        if resultat.publie:
+            registre.promouvoir(
+                conn, version["version"], registre.PIPELINE, maintenant, motif, run_id=run_id
+            )
+            promotion = f"{version['version']} promue en production"
+        else:
+            registre.recaler(
+                conn, version["version"], run_id, maintenant, f"{motif} — {resultat.raisons}"
+            )
+            promotion = f"{version['version']} recalée : la version en service ne change pas"
+
+    if suivi is not None and run["mlflow_run_id"]:
+        try:
+            suivi.etiqueter(
+                run["mlflow_run_id"],
+                {"verdict": resultat.verdict, "raisons": "; ".join(resultat.raisons) or "-"},
+            )
+        except Exception as e:  # MLflow indisponible : le verdict est déjà en base
+            evenement(logging.WARNING, "verdict_mlflow_non_pose", run_id=run_id, erreur=repr(e))
+
+    resume = {
+        "run_id": run_id,
+        "version": run["version"],
+        "verdict": resultat.verdict,
+        "raisons": resultat.raisons,
+        "promotion": promotion,
+    }
+    niveaux = {"accepte": logging.INFO, "revue": logging.WARNING}
+    niveau = niveaux.get(resultat.verdict, logging.ERROR)
+    evenement(niveau, "run_themes_evalue", **resume)
     return resume

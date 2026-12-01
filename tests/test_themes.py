@@ -53,6 +53,14 @@ CONFIG = {
 }  # fmt: skip
 
 
+# Seuils qui laissent passer le petit jeu de test (14 articles, 3 thèmes).
+EVALUATION_PERMISSIVE = {
+    "seuils": {"nb_articles_min": 1, "nb_themes_min": 1},
+    "derive": {"jours_consecutifs": 2},
+    "relecture": {"taille_echantillon": 10},
+}
+
+
 class FauxSuivi:
     """Remplace le serveur MLflow : garde tout ce qu'on lui envoie."""
 
@@ -161,16 +169,23 @@ def test_run_complet_et_trace(conn):
     assert suivi.statut == "FINISHED"
 
 
-def test_themes_du_jour_viennent_du_dernier_run_reussi(conn):
+def test_themes_du_jour_viennent_du_dernier_run_reussi_et_evalue(conn):
+    """TD 6 : un run n'est publié qu'une fois évalué (et pas recalé)."""
+    from gazette.themes import evaluer_run
+
     inserer(conn)
     premier = lancer_run(conn, CONFIG, EncodeurHachage(), maintenant=MAINTENANT)
+    evaluer_run(conn, premier["run_id"], EVALUATION_PERMISSIVE)
     second = lancer_run(
         conn, CONFIG, EncodeurHachage(), maintenant=MAINTENANT + timedelta(minutes=5)
     )
 
-    runs = {r["run_id"] for r in conn.execute("SELECT DISTINCT run_id FROM themes_du_jour")}
+    def publies():
+        return {r["run_id"] for r in conn.execute("SELECT DISTINCT run_id FROM themes_du_jour")}
 
-    assert runs == {second["run_id"]} != {premier["run_id"]}
+    assert publies() == {premier["run_id"]}  # le second n'est pas encore évalué
+    evaluer_run(conn, second["run_id"], EVALUATION_PERMISSIVE)
+    assert publies() == {second["run_id"]}
 
 
 def test_reproductible_meme_entree_memes_themes(conn):
