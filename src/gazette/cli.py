@@ -7,6 +7,7 @@
   gazette sources reactiver NOM         réveille une source mise en sommeil
   gazette collecter [--source NOM ...]  collecte les sources actives (ou seulement NOM) ;
                                         code de sortie 1 si une source vient d'être mise en sommeil
+                                        ou si la machine n'a pas de réseau
   gazette nettoyer                      items bruts → articles_propres / rejets, métriques,
                                         rapport de qualité du jour (rapports/qualite-YYYY-MM-DD.md)
   gazette controler                     faits vérifiés sur les données, métriques, alerte webhook ;
@@ -161,6 +162,15 @@ def main(argv: list[str] | None = None) -> int:
         elif args.commande == "collecter":
             journal.configurer()
             compteurs = collecter_tout(conn, args.articles_bruts, args.sources)
+            if compteurs["hors_ligne"]:
+                # La machine n'a pas de réseau : aucune source n'est mise en cause, mais la
+                # tâche doit finir en erreur pour qu'on voie que rien n'a été collecté.
+                print(
+                    "pas de réseau sur cette machine : passage arrêté, aucun échec compté "
+                    f"aux sources ({len(compteurs['non_collectees'])} non collectée(s))",
+                    file=sys.stderr,
+                )
+                return 1
             if compteurs["mises_en_sommeil"]:
                 # Code de sortie 1 : Airflow (ou un script) voit l'échec, quelqu'un regarde.
                 endormies = ", ".join(compteurs["mises_en_sommeil"])

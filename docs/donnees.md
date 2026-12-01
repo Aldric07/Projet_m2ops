@@ -38,6 +38,12 @@ Migration : `002_sources.sql`.
   alors renseigné. Elle n'est plus collectée jusqu'à ce que quelqu'un la réveille à la main avec
   `gazette sources reactiver NOM`, qui remet `actif = true`, `echecs_consecutifs = 0` et vide
   `en_sommeil_depuis`. Une seule réussite avant le seuil remet le compteur à 0.
+- **Une coupure réseau de la machine ne compte pas.** Avant chaque passage, et après chaque erreur
+  de connexion, le collecteur vérifie que la machine a du réseau : au moins un des noms de domaine
+  des sources doit se résoudre. Sinon (Mac en veille, Wi-Fi coupé), le passage s'arrête **sans
+  compter d'échec** à personne et sans ligne dans `collectes` ; `gazette collecter` sort avec le
+  code 1 et le journal note `reseau_indisponible`. Le 01/12, avant cette règle, une nuit de veille
+  avait endormi les 11 sources (`Name or service not known`), qu'il avait fallu réveiller à la main.
 - `actif = false` sans `en_sommeil_depuis` : la source est exclue par `collecte = non` dans le CSV,
   elle n'est pas en sommeil.
 - Une resynchronisation du CSV met à jour `type`, `region` et `url_flux`, mais **ne réveille jamais**

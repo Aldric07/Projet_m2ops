@@ -238,3 +238,69 @@ def test_source_reveillee_de_nouveau_collectee(conn, serveur, ajouter_source, tm
     compteurs = collecter_tout(conn, tmp_path, **SANS_ATTENTE)
 
     assert (compteurs["ok"], compteurs["ecrits"]) == (1, 3)
+
+
+# --- Coupure réseau de la machine (incident du 01/12) ----------------------------------------
+
+HORS_LIGNE = {**SANS_ATTENTE, "sonde": lambda _hotes: False}
+
+
+def test_sans_reseau_aucune_source_n_est_contactee_ni_penalisee(
+    conn, serveur, ajouter_source, tmp_path
+):
+    serveur.routes["/rss"] = flux_ok
+    ajouter_source("A", f"{serveur.url}/rss")
+    ajouter_source("B", f"{serveur.url}/rss")
+
+    for _ in range(5):  # bien plus que le seuil de mise en sommeil
+        compteurs = collecter_tout(conn, tmp_path, **HORS_LIGNE)
+
+    assert compteurs["hors_ligne"] is True
+    assert compteurs["non_collectees"] == ["A", "B"]
+    assert (compteurs["sources"], compteurs["mises_en_sommeil"]) == (0, [])
+    assert serveur.nb_requetes("/rss") == 0
+    for nom in ("A", "B"):
+        etat = source(conn, nom)
+        assert (etat["actif"], etat["echecs_consecutifs"]) == (True, 0)
+        assert collectes(conn, nom) == []
+
+
+def test_coupure_en_plein_passage_arrete_sans_compter_d_echec(
+    conn, serveur, ajouter_source, tmp_path
+):
+    """Le réseau tombe après la 1re source : la 2e échoue en connexion, la sonde dit « coupé »."""
+    serveur.routes["/rss"] = flux_ok
+    ajouter_source("A", f"{serveur.url}/rss")
+    ajouter_source("B", "http://127.0.0.1:9/rss")  # port fermé : erreur de connexion
+    ajouter_source("C", f"{serveur.url}/rss")
+    reponses = iter([True, False])  # avant le passage : réseau ; après l'erreur de B : coupé
+
+    compteurs = collecter_tout(conn, tmp_path, sonde=lambda _h: next(reponses), **SANS_ATTENTE)
+
+    assert compteurs["hors_ligne"] is True
+    assert (compteurs["ok"], compteurs["non_collectees"]) == (1, ["B", "C"])
+    assert source(conn, "B")["echecs_consecutifs"] == 0
+    assert collectes(conn, "B") == [] and collectes(conn, "C") == []
+
+
+def test_avec_reseau_une_source_injoignable_compte_bien_un_echec(
+    conn, serveur, ajouter_source, tmp_path
+):
+    """Les autres sources répondent : c'est cette source-là qui a un problème."""
+    serveur.routes["/rss"] = flux_ok
+    ajouter_source("A", f"{serveur.url}/rss")
+    ajouter_source("B", "http://127.0.0.1:9/rss")
+
+    compteurs = collecter_tout(conn, tmp_path, sonde=lambda _h: True, **SANS_ATTENTE)
+
+    assert (compteurs["hors_ligne"], compteurs["ok"], compteurs["echec"]) == (False, 1, 1)
+    assert source(conn, "B")["echecs_consecutifs"] == 1
+
+
+def test_resolution_dns():
+    from gazette.collecteur import resolution_dns
+
+    assert resolution_dns(["localhost"]) is True
+    assert resolution_dns(["nexiste-pas.invalid"]) is False  # .invalid : jamais résolu (RFC 2606)
+    assert resolution_dns(["nexiste-pas.invalid", "localhost"]) is True
+    assert resolution_dns([]) is True

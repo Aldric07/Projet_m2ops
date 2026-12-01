@@ -28,6 +28,7 @@ Pour arrêter l'environnement : `docker compose down` (ajoute `-v` pour effacer 
 - requête polie : `User-Agent` qui nous identifie, `ETag` / `Last-Modified` (une réponse 304 veut dire « rien de nouveau »), timeout de 20 s ;
 - une erreur passagère (503, 429, timeout…) est **réessayée** : 3 tentatives, attente de 2 s puis 4 s, ou le `Retry-After` du serveur ;
 - au **3e échec consécutif**, la source est **mise en sommeil** et n'est plus contactée. Le passage finit alors avec le **code de sortie 1** et un journal en ERROR, pour que quelqu'un le voie ;
+- si c'est **la machine** qui n'a plus de réseau (aucun nom de domaine ne se résout : Mac en veille, Wi-Fi coupé), le passage s'arrête **sans compter d'échec** aux sources, et finit avec le code de sortie 1 ;
 - une source en erreur n'arrête jamais les autres ; chaque passage laisse une ligne dans la table `collectes`.
 
 Voir l'état des sources (actif, sommeil, échecs, articles écrits, dernière réussite, dernière erreur) :
