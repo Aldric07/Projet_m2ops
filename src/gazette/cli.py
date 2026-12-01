@@ -11,6 +11,8 @@
                                         rapport de qualité du jour (rapports/qualite-YYYY-MM-DD.md)
   gazette controler                     faits vérifiés sur les données, métriques, alerte webhook ;
                                         code de sortie 1 si un fait est faux
+  gazette regrouper                     thèmes des dernières 24 h (embeddings, HDBSCAN, c-TF-IDF),
+                                        run tracé dans la table runs et dans MLflow
 
 L'adresse de la base vient de --database-url ou de la variable DATABASE_URL ;
 le dossier des items bruts de --articles-bruts ou de ARTICLES_BRUTS (défaut : articles_bruts),
@@ -81,6 +83,7 @@ def _parametres() -> argparse.ArgumentParser:
     )
     sous.add_parser("nettoyer", help="nettoie les nouveaux items bruts et écrit le rapport")
     sous.add_parser("controler", help="contrôles de qualité, métriques et alerte")
+    sous.add_parser("regrouper", help="thèmes des dernières 24 h, run tracé")
     return p
 
 
@@ -112,6 +115,23 @@ def _afficher_etat(lignes: list[dict]) -> None:
             print(f"{'':<30} └ en sommeil depuis {_date(r['en_sommeil_depuis'])}")
         if r["derniere_erreur"]:
             print(f"{'':<30} └ {r['derniere_erreur']}")
+
+
+def _regrouper(conn) -> int:
+    """Un run de regroupement, avec la configuration de config/clustering.yaml."""
+    from gazette import configuration
+    from gazette.embeddings import encodeur_depuis
+    from gazette.themes import SuiviMLflow, lancer_run
+
+    config = configuration.charger()
+    uri = os.environ.get("MLFLOW_TRACKING_URI")
+    suivi = SuiviMLflow(uri) if uri else None
+    if suivi is None:
+        print("MLFLOW_TRACKING_URI non défini : run tracé dans la table runs seulement",
+              file=sys.stderr)  # fmt: skip
+    resume = lancer_run(conn, config, encodeur_depuis(config), suivi)
+    print(json.dumps(resume, ensure_ascii=False, default=str))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -165,6 +185,10 @@ def main(argv: list[str] | None = None) -> int:
                 # Code de sortie 1 : la tâche Airflow passe au rouge tant qu'un fait est faux.
                 print(f"contrôle(s) en échec : {', '.join(resultat['faux'])}", file=sys.stderr)
                 return 1
+
+        elif args.commande == "regrouper":
+            journal.configurer()
+            return _regrouper(conn)
     return 0
 
 

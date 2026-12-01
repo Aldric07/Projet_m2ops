@@ -43,6 +43,7 @@ def test_versions_enregistrees(conn):
         "003_collectes",
         "004_articles_propres",
         "005_controles",
+        "006_themes",
     ]
 
 

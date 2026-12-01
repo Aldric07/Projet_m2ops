@@ -59,6 +59,15 @@ Démarre **Airflow** dans un conteneur dédié : le DAG `collecte_flux` lance `g
 
 Règles, contrôles et ajustements : [docs/qualite.md](docs/qualite.md). Pour l'alerte, copier `.env.example` en `.env` et le remplir (destinataires, compte d'envoi) ; `.env` n'est jamais commité.
 
+## Thèmes du jour (TD 5)
+
+Chaque matin à 6 h 40, le DAG Airflow **`themes_du_jour`** regroupe les articles propres des dernières 24 h : embeddings multilingues (modèle et révision épinglés), **HDBSCAN**, nommage par mots-clés (c-TF-IDF). Les thèmes vont dans les tables `themes` et `articles_themes`, et **chaque run est tracé** dans la table `runs` et dans **MLflow** : **http://localhost:5001**. Paramètres : [config/clustering.yaml](config/clustering.yaml). Modèle, runs et où regarder : [docs/mlops.md](docs/mlops.md).
+
+```bash
+docker compose exec airflow airflow dags trigger themes_du_jour     # un run tout de suite
+docker compose exec postgres psql -U gazette -d gazette -c "SELECT numero, nom, taille FROM themes_du_jour ORDER BY numero;"
+```
+
 ## Base de données
 
 PostgreSQL, base `gazette`. Le schéma est décrit par des **migrations versionnées** dans [src/gazette/migrations/](src/gazette/migrations), et la table `sources` est remplie depuis [sources.csv](sources.csv).
@@ -83,6 +92,7 @@ La commande `gazette` (installée avec le paquet, et point d'entrée de l'image 
 | `gazette sources reactiver NOM` | Réveille une source mise en sommeil |
 | `gazette nettoyer` | Items bruts → `articles_propres` / `rejets`, métriques, rapport du jour |
 | `gazette controler` | Contrôles de qualité, métriques, alerte ; code de sortie 1 si un fait est faux |
+| `gazette regrouper` | Thèmes des dernières 24 h, run tracé (table `runs` et MLflow) |
 
 L'adresse de la base vient de la variable `DATABASE_URL`, le dossier des items de `ARTICLES_BRUTS`. Le détail des tables et des items est dans [docs/donnees.md](docs/donnees.md).
 
@@ -112,7 +122,9 @@ Les tests du collecteur utilisent un **faux serveur de flux local** (aucun appel
 | `tests/` | Tests ; `tests/fixtures/` contient des flux enregistrés |
 | `docs/` | Note de cadrage, stratégie CI/CD, pièges des flux, dictionnaire de données, orchestration |
 | `bin/` | `dev` (une collecte à la main), `orchestrer` (Airflow), `test` |
-| `dags/` | Le DAG Airflow `collecte_flux` : la planification, décrite en code |
+| `dags/` | Les DAG Airflow : `collecte_flux` (toutes les 30 min) et `themes_du_jour` (6 h 40) |
+| `config/` | `clustering.yaml` : les paramètres du regroupement par thèmes |
+| `scripts/` | `comparer_regroupements.py` : k-means, HDBSCAN et hiérarchique sur un jeu d'articles |
 | `infra/airflow/` | L'image Airflow, avec notre paquet installé dedans |
 | `sources.csv` | Les sources, leur flux, leurs conditions et si elles sont collectées |
 
